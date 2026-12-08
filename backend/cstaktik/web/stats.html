@@ -140,7 +140,8 @@ details.tbl summary::-webkit-details-marker { display: none; }
 <h1>Stats</h1>
 <p>Deine Zahlen aus den Demos, und ob sie besser werden.</p>
 {% endblock %}
-{% block content %}{% import "evening_curve.html" as ec %}
+{% block content %}{% set ich_tab = "stats" %}{% include "ich_tabs.html" %}
+{% import "evening_curve.html" as ec %}
 {% macro arrow(c) %}<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{% if c == "up" %}<path d="M6 10V2M2.5 5.5L6 2l3.5 3.5"/>{% elif c == "down" %}<path d="M6 2v8M2.5 6.5L6 10l3.5-3.5"/>{% else %}<path d="M2 6h8"/>{% endif %}</svg>{% endmacro %}
 {% if tabs %}<div class="ptabs">{% for x in tabs %}<a href="/stats?p={{ x.sid }}&n={{ n }}" class="{{ 'on' if x.on }}">{{ x.name }}</a>{% endfor %}</div>{% endif %}
 <div class="chips" role="navigation" aria-label="Zeitraum und Map">

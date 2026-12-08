@@ -42,6 +42,7 @@ h2[id] { scroll-margin-top: 70px; }
 {% if p %}<nav class="jump" aria-label="Abschnitte">{% for id, lbl, on in [("impact", "Impact", p.impact), ("hebel", "Hebel", p.levers), ("duelle", "Duelle", p.duels), ("fehler", "Fehler", p.lessons), ("seiten", "T/CT", p.sides), ("clutch", "Clutch", p.clutch), ("maps", "Maps", p.maps)] if on %}<a href="#{{ id }}">{{ lbl }}</a>{% endfor %}</nav>{% endif %}
 {% endblock %}
 {% block content %}
+{% set ich_tab = "details" %}{% include "ich_tabs.html" %}
 {% if p %}
 {% if p.summary %}
 <section class="sumbox">

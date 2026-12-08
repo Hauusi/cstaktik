@@ -850,22 +850,12 @@ def index(p: str = "") -> str:
         _dp = _duo.get_plan(sid, _mate) if _mate else None
         if coach["say"] and coach["say"]["mode"] == "prep" and _dp:
             coach["say"]["lines"].append(f"Und zu zweit mit {names.get(_mate, 'deinem Mitspieler')}: „{_dp['text'].rstrip('.')}.“")
-    form = None
-    if sid and hist:  # Form auf einen Blick (Rating, Verlauf, letzte Ergebnisse), gleiche Rechnung wie die Stats-Seite
-        from cstaktik import stats_view
-
-        try:
-            sv = stats_view.build(hist, sid, "10")
-            rt = next((t for t in sv["tiles"] if t["key"] == "rating"), None)
-            if sv["tot"] and rt:
-                form = {"rating": rt["value"], "cmp": rt["cmp"], "delta": rt["delta"], "spark": rt["spark"],
-                        "n": sv["sel_n"], "won": sv["won"], "lost": sv["lost"], "res": sv["form"],
-                        "adr": next((t["value"] for t in sv["tiles"] if t["key"] == "adr"), None),
-                        "kd": next((t["value"] for t in sv["tiles"] if t["key"] == "kd"), None)}
-        except Exception:  # noqa: BLE001 - die Startseite kommt immer, notfalls ohne Form
-            form = None
-    return _env.get_template("index.html").render(coach=coach, tiles=_home_tiles(hist, sid, coach, kurs, tabs), day=day,
-        form=form, today=datetime.fromisoformat(pipeline.coaching_now()).date(),
+    # Deine Aufgabe: der laufende Fokus (Titel, Schlagwort, Serie, Werte je Match); ohne Fokus die aktuelle Lektion
+    task = next((a for a in _auftrag(hist) if a["sid"] == sid), None) if sid and hist else None
+    # Hinweise des Coaches (wartende Frage im Gespräch, fällige Wissens-Themen) aus denselben Daten wie die Werkzeuge
+    hints = [t for t in _home_tiles(hist, sid, coach, kurs, tabs) if t["id"] in ("gespraech", "wissen") and t.get("badge")]
+    return _env.get_template("index.html").render(coach=coach, day=day, task=task, hints=hints,
+        today=datetime.fromisoformat(pipeline.coaching_now()).date(),
         nav_active="coach", jobs=jobs, n_history=len(hist), news=news[:1], n_new=len(news),
         missing_players=missing if hist else 0, me_name=names.get(_me()) if _me() else None,
         need_link=_USER.get() is not None and not _me(), auto=auto and bool(hist), push_hint=push_hint,
@@ -1032,7 +1022,7 @@ def clips_page() -> str:
 
     js = clips.jobs(_USER.get())
     return _env.get_template("clips.html").render(
-        nav_active="coach", jobs=_running_jobs(), items=js, busy=any(j.get("status") in ("wartet", "läuft") for j in js),
+        nav_active="tools", jobs=_running_jobs(), items=js, busy=any(j.get("status") in ("wartet", "läuft") for j in js),
         ffmpeg=bool(shutil.which("ffmpeg")), version=_code_version())
 
 
@@ -1286,7 +1276,7 @@ def kurs_overview(p: str = "") -> str:
     sid, tabs = _course_player(hist, p)
     names = _names(hist)
     return _env.get_template("kursplan.html").render(
-        nav_active="coach", jobs=_running_jobs(), kurs=_course_overview(hist, sid) if sid else None, sid=sid,
+        nav_active="training", jobs=_running_jobs(), kurs=_course_overview(hist, sid) if sid else None, sid=sid,
         who=names.get(sid) if sid else None, tabs=tabs, deal=_deal_view(hist))
 
 
@@ -1305,7 +1295,7 @@ def wissen_overview(p: str = "") -> str:
     sid, tabs = _course_player(hist, p)
     lesson = ((_players_state().get(sid) or {}).get("focus") or {}).get("lesson") if sid else None
     return _env.get_template("wissen.html").render(
-        nav_active="coach", jobs=_running_jobs(), sid=sid, tabs=tabs, ov=academy.overview(sid),
+        nav_active="training", jobs=_running_jobs(), sid=sid, tabs=tabs, ov=academy.overview(sid),
         tip={x["id"] for x in academy.related(lesson)})
 
 
@@ -1334,7 +1324,7 @@ def wissen_topic(topic: str, p: str = "") -> str:
     quiz = [{"id": q["id"], "q": q["q"], "options": q["options"], "topic": topic, "topic_title": t["title"]}
             for q in t.get("quiz") or []]
     return _env.get_template("wissen_thema.html").render(
-        nav_active="coach", jobs=_running_jobs(), sid=sid, tabs=tabs, t=t, quiz=quiz,
+        nav_active="training", jobs=_running_jobs(), sid=sid, tabs=tabs, t=t, quiz=quiz,
         me=academy.mine(hist, sid, topic),
         area=next(a for a in academy.AREAS if a["key"] == t["area"]),
         lessons=[{"id": l, "title": course_texts.LESSONS[l]["title"]} for l in t.get("lessons") or []
@@ -1384,7 +1374,7 @@ def granaten_page(p: str = "") -> str:
                 "he_avg": round(ne["he"]["enemy_dmg"] / ne["he"]["n"]) if ne["he"]["n"] else None,
                 "molo_avg": round(ne["molotov"]["enemy_dmg"] / ne["molotov"]["n"]) if ne["molotov"]["n"] else None}
     return _env.get_template("stats_granaten.html").render(
-        nav_active="coach", jobs=_running_jobs(), sid=sid, tabs=tabs, v=view, trend=trend,
+        nav_active="ich", jobs=_running_jobs(), sid=sid, tabs=tabs, v=view, trend=trend,
         good_s=_de(__import__("cstaktik.nade_effect", fromlist=["GOOD_BLIND_S"]).GOOD_BLIND_S))
 
 
@@ -1409,7 +1399,7 @@ def duelle_page(p: str = "") -> str:
                 "when": _when(last), "err_de": None if d.get("err") is None else _de(d["err"]),
                 "same": None if d.get("seen_me") is None or d.get("seen_opp") is None
                 else 100 - d["seen_me"] - d["seen_opp"]}
-    return _env.get_template("stats_duelle.html").render(nav_active="coach", jobs=_running_jobs(), sid=sid, tabs=tabs,
+    return _env.get_template("stats_duelle.html").render(nav_active="ich", jobs=_running_jobs(), sid=sid, tabs=tabs,
                                                          v=view, trend=trend)
 
 
@@ -1437,7 +1427,7 @@ def stats_page(p: str = "", n: str = "10", map: str = "") -> str:
              "he_n": sum(x["n"] for x in he)} if fl or he else None
     q = lambda **kw: "?" + "&".join(f"{k}={val}" for k, val in {"p": sid if tabs else "", "n": n, "map": cur_map, **kw}.items() if val)  # noqa: E731
     return _env.get_template("stats.html").render(
-        nav_active="stats", jobs=_running_jobs(), sid=sid, tabs=tabs, v=v, t=v["tot"], n=n, cur_map=cur_map,
+        nav_active="ich", jobs=_running_jobs(), sid=sid, tabs=tabs, v=v, t=v["tot"], n=n, cur_map=cur_map,
         missing=missing, q=q, clutch={"n": len(cl), "won": sum(1 for c in cl if c.get("won"))}, nades=nades,
         eve=evening.curve(hist, sid) if sid else None, de=lambda x, d=2: stats_view.fmt(x, d),
         duo=_duo_stats(hist, sid) if sid else None,
@@ -1457,7 +1447,7 @@ def lesson_page(lesson: str, p: str = "", ok: int = 0) -> str:
     names = _names(hist)
     cfg = course.settings()
     t = course.texts(lesson)
-    view = {"nav_active": "coach", "jobs": _running_jobs(), "t": t, "sid": sid, "who": names.get(sid) if sid else None,
+    view = {"nav_active": "training", "jobs": _running_jobs(), "t": t, "sid": sid, "who": names.get(sid) if sid else None,
             "tabs": tabs, "lesson": lesson, "n_history": len(hist)}
     if not sid:
         return _env.get_template("kurs.html").render(**view, row=None,
@@ -2240,7 +2230,7 @@ def warmup_page(p: str = "") -> str:
 
         decisions = coach_memory.lines(hist, sid)
     return _env.get_template("warmup.html").render(
-        nav_active="coach", jobs=_running_jobs(), sid=sid, tabs=tabs, items=items, radars=radars, plan=plan,
+        nav_active="training", jobs=_running_jobs(), sid=sid, tabs=tabs, items=items, radars=radars, plan=plan,
         streak=streak, report=(last or {}).get("report_file"), cueword=cueword, log=log, routine=routine, eve=eve,
         today=today, reset=reset, tilt_reading=tilt_reading, quiz=quiz, imagery=imagery, related=related, duo=duo_box,
         decisions=decisions)
@@ -2298,7 +2288,7 @@ async def duo_plan(request: Request) -> JSONResponse:
 def pro_page() -> str:
     from cstaktik import pro
 
-    return _env.get_template("pro.html").render(nav_active="settings", jobs=_running_jobs(),
+    return _env.get_template("pro.html").render(nav_active="training", jobs=_running_jobs(),
                                                 pro_overview=pro.stats(pipeline.PRO_DIR),
                                                 faceit_ready=bool(os.environ.get("FACEIT_API_KEY")))
 
@@ -2591,7 +2581,7 @@ def quiz_page(p: str = "") -> str:
     week = weekplan.week_key(weekplan.local_today())
     plan = ((coaching.load(pipeline.COACHING_FILE).get("players", {}).get(sid) or {}).get("weeks") or {}).get(week)
     quiz_open = bool(plan) and any(t["id"] == "quiz" for t in plan["tasks"]) and "quiz" not in plan["done"]
-    return _env.get_template("quiz.html").render(nav_active="coach", title=LESSONS.get(lesson, ("?",))[0] if lesson else None,
+    return _env.get_template("quiz.html").render(nav_active="training", title=LESSONS.get(lesson, ("?",))[0] if lesson else None,
                                                  n=min(12, len(pick)), data_json=data, tabs=tabs, who=names.get(sid),
                                                  own=bool(_me()) and sid == _me(),
                                                  sid=sid, week=week, quiz_open=quiz_open, radars=radars)
@@ -2723,10 +2713,13 @@ def training_page(p: str = "") -> str:
     briefing_maps = list(dict.fromkeys(played + ["de_mirage", "de_dust2", "de_inferno"]))
     return _env.get_template("training.html").render(
         prep=prep, briefing_maps=briefing_maps, n_history=len(hist),
-        nav_active="coach", tabs=tabs, sid=sid, who=names.get(sid), plan=plan, week=key, chk=chk, past=past[:4],
+        nav_active="training", tabs=tabs, sid=sid, who=names.get(sid), plan=plan, week=key, chk=chk, past=past[:4],
         title=LESSONS.get(focus["lesson"], ("?",))[0] if focus else None, maps=_player_maps(hist, sid) or ["de_mirage"],
         fault=(TEACH.get(focus["lesson"]) or {}).get("fault") if focus else None,
-        pro_maps=sorted({d.get("map") for d in _load_pro() if d.get("map")}), hub=_map_hub(hist, sid))
+        pro_maps=sorted({d.get("map") for d in _load_pro() if d.get("map")}), hub=_map_hub(hist, sid),
+        tiles=_home_tiles(hist, sid, _home_coach(hist, sid, [_last_view(h) for h in reversed(hist)
+                                                                 if _is_new(h, _seen(_USER.get()))]) if sid else None,
+                          _course_overview(hist, sid) if sid else None, tabs))
 
 
 def _map_hub(hist: list[dict], sid: str | None) -> list[dict]:
@@ -2803,7 +2796,7 @@ def mapbook_page(map_name: str, p: str = "") -> str:
                     y0 = min(max(cy - size / 2, 0), 1024 - size)
                     sd["vb"] = f"{x0:.0f} {y0:.0f} {size:.0f} {size:.0f}"
                     sd["sw"] = round(size / 340, 2)
-    return _env.get_template("mapbook.html").render(img=img,nav_active="coach", book=book, cfg=load_rules_config()["mapbook"], tabs=tabs, sid=sid,
+    return _env.get_template("mapbook.html").render(img=img,nav_active="training", book=book, cfg=load_rules_config()["mapbook"], tabs=tabs, sid=sid,
                                                     who=names.get(sid), map_name=map_name,
                                                     label=map_name.removeprefix("de_").capitalize())
 
@@ -2932,7 +2925,7 @@ def playbook_page(map_name: str, who: str = "", side: str = "") -> str:
     data = _json.dumps({t["id"]: t.get("draws") for t in book["tactics"]} if side == "t" else
                        {"zones": ct["zones_px"], **{st["id"]: st["draws"] for st in ct["setups"]}},
                        ensure_ascii=False).replace("</", "<\\/")
-    return _env.get_template("playbook.html").render(nav_active="coach", book=book, img=img, maps=maps, no_map=not img,
+    return _env.get_template("playbook.html").render(nav_active="training", book=book, img=img, maps=maps, no_map=not img,
                                                      map_name=map_name, data=data, who=who, mix=mix, side=side, ct=ct,
                                                      label=map_name.removeprefix("de_").capitalize())
 
@@ -2968,7 +2961,7 @@ def lineups_page(map_name: str, side: str = "", kind: str = "", l: str = "", p: 
         for g in sd["groups"]:
             g["open"] = any(x["id"] == l for x in g["rows"])
     return _env.get_template("lineups.html").render(
-        nav_active="coach", sides=sides, img=radar.image_data_uri, map_name=map_name,
+        nav_active="training", sides=sides, img=radar.image_data_uri, map_name=map_name,
         label=map_name.removeprefix("de_").capitalize(), side=side, kind=kind, sel=l, total=len(lineups.dedupe(allx)),
         n_shown=len(flat), kinds=lineups.KIND_DE, sid=re.sub(r"[^0-9]", "", p),
         n_demos=sum(1 for d in _load_pro() if d.get("map") == map_name))
@@ -3049,7 +3042,7 @@ def briefing_page(map_name: str) -> str:
         mate = duo.partner(hist, sid)
         say = coach_story.map_brief(hist, sid, map_name, mp, duo.get_plan(sid, mate) if mate else None,
                                     course_texts.CUEWORDS.get((mp or {}).get("lesson") or ""))
-    return _env.get_template("briefing.html").render(nav_active="coach", b=b, map_lessons=_map_lessons(hist, map_name), say=say,
+    return _env.get_template("briefing.html").render(nav_active="training", b=b, map_lessons=_map_lessons(hist, map_name), say=say,
                                                      kabine=kab, plan=plan, map_name=map_name, has_own=has_own,
                                                      kabine_min=KABINE_MIN)
 
@@ -3310,6 +3303,24 @@ def review_page(n: int = 5) -> str:
     return _env.get_template("review.html").render(nav_active="matches", r=r)
 
 
+def _form_card(hist: list[dict], sid: str | None) -> dict | None:
+    """Form auf einen Blick (Rating mit Trend und Verlauf, letzte Ergebnisse), gleiche Rechnung wie die Stats-Seite."""
+    if not sid or not hist:
+        return None
+    from cstaktik import stats_view
+
+    try:
+        sv = stats_view.build(hist, sid, "10")
+    except Exception:  # noqa: BLE001 - die Seite kommt immer, notfalls ohne Form
+        return None
+    rt = next((t for t in sv["tiles"] if t["key"] == "rating"), None)
+    if not (sv["tot"] and rt):
+        return None
+    val = {t["key"]: t["value"] for t in sv["tiles"]}
+    return {"rating": rt["value"], "cmp": rt["cmp"], "delta": rt["delta"], "spark": rt["spark"], "n": sv["sel_n"],
+            "won": sv["won"], "lost": sv["lost"], "res": sv["form"], "adr": val.get("adr"), "kd": val.get("kd")}
+
+
 def _progress_ctx(p: str) -> dict:
     """Alles für Fortschritt und Fortschritt-Details: Profil, Fokus, Spieler-Tabs."""
     from cstaktik import pro
@@ -3371,13 +3382,14 @@ def progress_page(p: str = "") -> str:
     ctx = _progress_ctx(p)
     sw = _strength_weakness(ctx["p"]) if ctx["p"] else {}
     sp = spielerprofil.build(_load_hist(), ctx["p"]["sid"]) if ctx["p"] else None
-    return _env.get_template("profil.html").render(nav_active="progress", sw=sw, sp=sp, **ctx)
+    form = _form_card(_load_hist(), ctx["p"]["sid"]) if ctx["p"] else None
+    return _env.get_template("profil.html").render(nav_active="ich", sw=sw, sp=sp, form=form, **ctx)
 
 
 @app.get("/progress/details", response_class=HTMLResponse)
 def progress_details(p: str = "") -> str:
     """Alle Auswertungen: Impact, Hebel, Duelle, Fehler, T/CT, Tilt, Clutch, Maps, letzte Matches."""
-    return _env.get_template("fortschritt_details.html").render(nav_active="progress", **_progress_ctx(p))
+    return _env.get_template("fortschritt_details.html").render(nav_active="ich", **_progress_ctx(p))
 
 
 _SIDE_GROUPS = (("fb", "rows", ("for", "against"), "Nach dem ersten Kill"),
@@ -3486,7 +3498,7 @@ def progress(p: str = "") -> str:
     show = [sid] if sid and _mine([sid]) else []
     data = build(hist, show, me=_me())
     tabs = [{"sid": s, "name": names.get(s, s), "on": s == sid} for s in _mine(sids)]
-    return _env.get_template("karte.html").render(nav_active="progress", data=data, data_json=karte_json(data),
+    return _env.get_template("karte.html").render(nav_active="ich", data=data, data_json=karte_json(data),
                                                   tabs=tabs, sid=sid, who=names.get(sid) if show else None)
 
 
@@ -3540,7 +3552,7 @@ def highlights_page(p: str = "") -> str:
                                                                names) or (sids[0] if sids else None)
     hl = impact.highlights(hist, sid) if sid else None
     tabs = [{"sid": s, "name": names.get(s, s), "on": s == sid} for s in _mine(sids)]
-    return _env.get_template("highlights.html").render(nav_active="progress", hl=hl, name=names.get(sid, sid) if sid else None,
+    return _env.get_template("highlights.html").render(nav_active="matches", hl=hl, name=names.get(sid, sid) if sid else None,
                                                        tabs=tabs)
 
 

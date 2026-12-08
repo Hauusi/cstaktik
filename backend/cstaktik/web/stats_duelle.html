@@ -7,6 +7,7 @@
 <p>Wie deine Duelle laufen: wer zuerst sieht, wer zuerst schießt und wo dein Fadenkreuz ist.</p>
 {% endblock %}
 {% block content %}
+{% set ich_tab = "duelle" %}{% include "ich_tabs.html" %}
 {% if tabs %}<div class="ptabs">{% for t in tabs %}<a href="/duelle?p={{ t.sid }}" class="{{ 'on' if t.on }}">{{ t.name }}</a>{% endfor %}</div>{% endif %}
 <a class="back" href="/{% if tabs %}?p={{ sid }}{% endif %}">‹ Zurück zum Coach</a>
 {% if not v %}

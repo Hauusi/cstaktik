@@ -59,6 +59,8 @@
 <p>{% if p %}{{ p.n_matches }} Match{{ "es" if p.n_matches != 1 }} ausgewertet. Hier das Wichtigste, alles andere unter Details.{% else %}Noch keine Matches.{% endif %}</p>
 {% endblock %}
 {% block content %}
+{% set ich_tab = "ueberblick" %}{% include "ich_tabs.html" %}
+{% if form %}{% set sid = p.sid if p else none %}{% include "form_card.html" %}{% endif %}
 {% if p %}
 {% macro arr(c) %}<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{% if c == "up" %}<path d="M6 10V2M2.5 5.5L6 2l3.5 3.5"/>{% elif c == "down" %}<path d="M6 2v8M2.5 6.5L6 10l3.5-3.5"/>{% else %}<path d="M2 6h8"/>{% endif %}</svg>{% endmacro %}
 {% if sp %}{% set q = "?p=" ~ p.sid if tabs|length > 1 else "" %}

@@ -1,0 +1,13 @@
+{# Form auf einen Blick (Bereich "Ich"): Rating mit Trend und Verlauf, letzte Ergebnisse. Daten: api._form_card #}
+<a class="formw" href="/stats{{ '?p=' ~ sid if sid and tabs and tabs|length > 1 else '' }}" data-block="form">
+  <div class="fw-h"><span>Deine Form</span><em>Letzte {{ form.n }} {{ "Match" if form.n == 1 else "Matches" }} · Stats ›</em></div>
+  <div class="fw-main">
+    <div><div class="fw-v num">{{ form.rating }}</div><div class="fw-l">Rating</div></div>
+    {% if form.delta %}<span class="fw-d {{ form.cmp }}">{{ form.delta }}</span>{% endif %}
+    {% if form.spark %}<svg class="fw-sp" viewBox="0 0 {{ form.spark.w }} {{ form.spark.h }}" preserveAspectRatio="none" aria-hidden="true"><path d="{{ form.spark.d }}"/></svg>{% endif %}
+  </div>
+  <div class="fw-row">
+    <div class="fw-res" aria-label="Letzte Ergebnisse">{% for r in form.res %}<i class="r-{{ r or 'n' }}">{{ {'w': 'S', 'l': 'N', 'd': 'U'}.get(r, '–') }}</i>{% endfor %}</div>
+    <div class="fw-k"><span><b class="num">{{ form.won }}–{{ form.lost }}</b> S–N</span>{% if form.kd %}<span><b class="num">{{ form.kd }}</b> K/D</span>{% endif %}{% if form.adr and form.adr != '–' %}<span><b class="num">{{ form.adr }}</b> ADR</span>{% endif %}</div>
+  </div>
+</a>

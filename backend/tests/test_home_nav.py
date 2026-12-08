@@ -36,32 +36,33 @@ def _login():
     return c
 
 
-def test_home_is_coach_card_and_tiles():
+def test_home_is_coach_focus_cards():
+    """Coach im Mittelpunkt (Nutzer: "kein Coach, eher wie csstats"): oben die Aufgabe, dann der Coach, dann der eine
+    nächste Schritt. Keine Werkzeug-Kacheln und keine Stats auf der Startseite (stehen im Training bzw. unter "Ich")."""
     _entry("m1", "2999-01-01T10:00")
     _entry("m2", "2999-01-02T10:00")
     _focus()
-    home = _login().get("/").text
-    assert re.findall(r'data-block="([a-z-]+)"', home) == ["coach", "day", "tiles"]  # Coach, Tagesplan, Kacheln
-    day = home[home.index('data-block="day"'):home.index('data-block="tiles"')]
-    assert re.findall(r'data-step="([a-z]+)"', day) == ["session", "drill", "wissen", "warmup", "woche"]
-    assert "0 von 4 erledigt" in day
-    # Coach-Karte zum letzten Match (ohne KI-Schlüssel: Weg in die Match-Story)
+    c = _login()
+    home = c.get("/").text
+    assert re.findall(r'data-block="([a-z-]+)"', home) == ["mission", "coach", "day", "links"]
+    mission = home[home.index('data-block="mission"'):home.index('data-block="coach"')]
+    assert "Deine Aufgabe" in mission and LESSONS["utility"][0] in mission
+    assert "0,8" in mission and "≤ 1,0" in mission and "von 2 Matches geschafft" in mission
+    assert 'href="/kurs/utility"' in mission and 'href="/training"' in mission
     card = home[home.index('data-block="coach"'):home.index('data-block="day"')]
     assert "Neu" in card and "Mirage" in card and "13:7" in card and 'href="/m/m2.html"' in card
-    tiles = re.findall(r'data-tile="([a-z]+)"', home)
-    assert home.count("class=\"tbar\"") == 1  # nur der Kurs hat einen Balken
-    # sichtbar: Werkzeuge vor dem Match; der Rest steht aufklappbar darunter (Kurs, Wissen, Warm-up auch im Tagesplan)
+    day = home[home.index('data-block="day"'):home.index('data-block="links"')]
+    assert re.findall(r'data-step="([a-z]+)"', day) == ["session", "drill", "wissen", "warmup", "woche"]
+    assert "0 von 4 erledigt" in day and "Als Nächstes" in day and "Ganzer Tagesplan" in day
+    assert "data-tile=" not in home and 'data-block="form"' not in home and "Demo selbst hochladen" in home
+    tr = c.get("/training").text  # alle Werkzeuge jetzt im Training
+    tiles = re.findall(r'data-tile="([a-z]+)"', tr)
     assert tiles == ["gespraech", "taktiken", "lineups", "briefing", "kurs", "wissen", "granaten", "duelle", "training",
                      "clips", "matches", "fortschritt"]
-    assert "Weitere Werkzeuge (8)" in home
-    from cstaktik import course_texts
-
-    assert 'href="/kurs"' in home and course_texts.LESSONS["utility"]["title"] in home  # Kachel Kurs: aktuelle Lektion
+    assert "Weitere Werkzeuge (8)" in tr and "Der KI-Coach ist noch nicht eingerichtet" in tr
     for href in ("/granaten", "/duelle", "/playbook/de_mirage", "/lineups/de_mirage", "/briefing/de_mirage",
                  "/warmup", "/matches", "/progress", "/coach/m2.html"):
-        assert f'href="{href}"' in home, href
-    assert "Der KI-Coach ist noch nicht eingerichtet" in home
-    assert "Dein Lernpfad" not in home and "Demo selbst hochladen" in home
+        assert re.search(rf'href="{re.escape(href)}(\?p=\d+)?"', tr), href
 
 
 def test_kurs_page_lesson_and_path():
@@ -125,9 +126,9 @@ def test_granaten_and_duelle_pages():
     assert "41<small> %</small></b><span>Headshot-Kills" in d
     assert "In <b>40 %</b> der Duelle hast du den Gegner zuerst gesehen" in d and "übrigen <b>30 %</b>" in d
     assert "Deine letzten Matches" in d
-    home = c.get("/").text
-    assert "<b>1 von 1</b> Flashes wirksam, <b>40</b> HE-Schaden" in home
-    assert "<b>55 %</b> gewonnen, Fadenkreuz <b>4,2°</b> daneben" in home
+    tr = c.get("/training").text  # Werkzeug-Kacheln stehen im Training, nicht mehr auf der Coach-Seite
+    assert "<b>1 von 1</b> Flashes wirksam, <b>40</b> HE-Schaden" in tr
+    assert "<b>55 %</b> gewonnen, Fadenkreuz <b>4,2°</b> daneben" in tr
 
 
 def test_nav_has_four_tabs_and_settings_icon():
@@ -136,12 +137,15 @@ def test_nav_has_four_tabs_and_settings_icon():
         nav = re.search(r'<nav class="gnav".*?</nav>', page, re.S).group(0)
         main = re.search(r'<div class="g-main">.*?</div>', nav, re.S).group(0)  # Handy-Tabs (PC: Seitenleiste oben)
         tabs = re.findall(r'<a href="([^"]+)"[^>]*>.*?</svg>([^<]+)</a>', main, re.S)
-        assert tabs == [("/", "Coach"), ("/matches", "Matches"), ("/stats", "Stats"), ("/progress", "Fortschritt")], path
+        assert tabs == [("/", "Coach"), ("/training", "Training"), ("/matches", "Matches"), ("/progress", "Ich")], path
         side = re.findall(r'<a href="([^"]+)" data-p=', nav)  # Werkzeuge nur in der PC-Seitenleiste
-        assert side == ["/clips", "/warmup", "/kurs", "/wissen", "/training"], path
+        assert side == ["/warmup", "/kurs", "/wissen", "/stats", "/clips"], path
         assert 'href="/mehr" aria-label="Einstellungen"' in page, path
     nav = re.search(r'<nav class="gnav".*?</nav>', TestClient(api.app).get("/training").text, re.S).group(0)
-    assert re.search(r'href="/"\s+class="on"', nav)  # Training gehört zum Kurs
+    assert re.search(r'href="/training"\s+class="on"', nav)  # Training ist ein eigener Bereich
+    for path, tab in (("/stats", "/progress"), ("/progress", "/progress"), ("/kurs", "/training"), ("/", "/")):
+        nav = re.search(r'<div class="g-main">.*?</div>', TestClient(api.app).get(path).text, re.S).group(0)
+        assert re.search(rf'href="{tab}"\s+class="on"', nav), path  # Stats und Fortschritt gehören zu "Ich"
     assert 'hset on' in TestClient(api.app).get("/mehr").text
 
 
@@ -180,8 +184,8 @@ def test_strength_and_weakness_only_with_solid_data():
                                                                                             "weak": None}
 
 
-def test_home_form_card_from_stats(monkeypatch):
-    """Startseite (Design 2.0): Form auf einen Blick mit denselben Zahlen wie die Stats-Seite."""
+def test_ich_page_form_card_from_stats(monkeypatch):
+    """Bereich "Ich" (Überblick): Form auf einen Blick mit denselben Zahlen wie die Stats-Seite; Unter-Navigation."""
     from cstaktik import stats_view
 
     _entry("m1", "2999-01-01T10:00")
@@ -191,8 +195,10 @@ def test_home_form_card_from_stats(monkeypatch):
                                         {"key": "kd", "value": "1,30"}, {"key": "adr", "value": "84,2"}],
             "sel_n": 7, "won": 4, "lost": 3, "form": ["w", "l", "w", "w", "d"]}
     monkeypatch.setattr(stats_view, "build", lambda hist, sid, n="10", cur_map="": fake)
-    home = _login().get("/").text
-    card = home[home.index('data-block="form"'):home.index('data-block="tiles"')]
+    page = _login().get("/progress").text
+    card = page[page.index('data-block="form"'):]
     assert "1,12" in card and "+0,08" in card and 'class="fw-d up"' in card and "4–3" in card
-    assert re.findall(r'<i class="r-([wld])">', card) == ["w", "l", "w", "w", "d"] and "84,2" in card
-    assert '<a class="formw" href="/stats"' in home
+    assert re.findall(r'<i class="r-([wld])">', card)[:5] == ["w", "l", "w", "w", "d"] and "84,2" in card
+    sub = re.search(r'<nav class="subnav".*?</nav>', page, re.S).group(0)
+    assert re.findall(r'href="([^"?]+)', sub) == ["/progress", "/stats", "/granaten", "/duelle", "/progress/details"]
+    assert 'href="/progress" class="on"' in sub

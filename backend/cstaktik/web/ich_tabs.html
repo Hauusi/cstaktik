@@ -1,0 +1,7 @@
+{# Unter-Navigation im Bereich "Ich": alle Zahlen an einem Ort (Coach steht im Reiter "Coach"). ich_tab setzt die Seite. #}
+{% set _q = ("?p=" ~ sid) if (sid and tabs and tabs|length > 1) else "" %}
+<nav class="subnav" aria-label="Bereich Ich">
+  {% for k, label, href in [("ueberblick", "Überblick", "/progress"), ("stats", "Stats", "/stats"), ("granaten", "Granaten", "/granaten"), ("duelle", "Duelle", "/duelle"), ("details", "Details", "/progress/details")] %}
+  <a href="{{ href }}{{ _q }}" class="{{ 'on' if ich_tab == k }}">{{ label }}</a>
+  {% endfor %}
+</nav>

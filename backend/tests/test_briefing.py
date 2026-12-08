@@ -37,8 +37,8 @@ def test_start_page_and_briefing_route():
     st = {"active": [], "done": []}
     goals.update(st, history.load_all(pipeline.HISTORY_DIR)[0], load_rules_config()["goals"])
     goals.save(st, pipeline.GOALS_FILE)
-    home = c.get("/").text
-    assert 'class="gnav"' in home and 'href="/briefing/de_mirage"' in home  # Kachel Briefing zur letzten Map
+    tr = c.get("/training").text
+    assert 'class="gnav"' in c.get("/").text and 'data-tile="briefing"' in tr  # Kachel Briefing (jetzt im Training)
     assert "Dein Lernpfad" in c.get("/kurs").text
     assert "/briefing/de_mirage" in c.get("/training").text  # Kabine: unter "Vor dem Match" im Training
     b = c.get("/briefing/de_mirage")

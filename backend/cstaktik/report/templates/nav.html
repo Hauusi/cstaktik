@@ -1,7 +1,8 @@
-{# Globale Navigation (Design-System 2.0). Handy: schwebende Tab-Leiste unten (Coach, Matches, Stats, Fortschritt).
-   PC (ab 960 px): feste Seitenleiste links mit Marke, den vier Bereichen, Werkzeugen und Einstellungen.
-   nav_active = coach|training|matches|stats|progress|settings. Eigene Stile mit Ersatzwerten, damit die Leiste auch im
-   Report (ohne theme.css) gleich aussieht. #}
+{# Globale Navigation (Design-System 2.0, Coach im Mittelpunkt). Handy: schwebende Tab-Leiste unten (Coach, Training,
+   Matches, Ich). PC (ab 960 px): feste Seitenleiste links mit Marke, den vier Bereichen, Werkzeugen und Einstellungen.
+   nav_active = coach|training|matches|ich|tools|settings (alt: stats/progress -> ich). Eigene Stile mit Ersatzwerten,
+   damit die Leiste auch im Report (ohne theme.css) gleich aussieht. #}
+{% set sec = {"stats": "ich", "progress": "ich"}.get(nav_active, nav_active) %}
 <style>
 .gnav { --n-bg: rgba(16,18,22,.82); --n-line: rgba(255,255,255,.08); --n-text: #f1f2f4; --n-muted: #9ba2ae; --n-acc: #ff8f1f;
   position: fixed; z-index: 60; font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -44,21 +45,21 @@ body { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
 <nav class="gnav" aria-label="Navigation">
   <a class="g-brand" href="/" style="display:none"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></i>cstaktik</a>
   <div class="g-main">
-    <a href="/" class="{{ 'on' if nav_active in ('coach', 'training') }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>Coach</a>
-    <a href="/matches" class="{{ 'on' if nav_active == 'matches' }}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v16"/></svg>Matches</a>
-    <a href="/stats" class="{{ 'on' if nav_active == 'stats' }}"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Stats</a>
-    <a href="/progress" class="{{ 'on' if nav_active == 'progress' }}"><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16l4-5 3 3 5-7"/></svg>Fortschritt</a>
+    <a href="/" class="{{ 'on' if sec == 'coach' }}"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h.01M12 11h.01M15 11h.01"/></svg>Coach</a>
+    <a href="/training" class="{{ 'on' if sec == 'training' }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Training</a>
+    <a href="/matches" class="{{ 'on' if sec == 'matches' }}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v16"/></svg>Matches</a>
+    <a href="/progress" class="{{ 'on' if sec == 'ich' }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Ich</a>
   </div>
   <div class="g-side">
     <div class="g-lab">Werkzeuge</div>
-    <a href="/clips" data-p="/clips"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>Clips</a>
     <a href="/warmup" data-p="/warmup"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Warm-up</a>
     <a href="/kurs" data-p="/kurs"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg>Kurs</a>
     <a href="/wissen" data-p="/wissen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></svg>CS-Wissen</a>
-    <a href="/training" data-p="/training"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Training</a>
+    <a href="/stats" data-p="/stats"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Stats</a>
+    <a href="/clips" data-p="/clips"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>Clips</a>
   </div>
   <div class="g-foot">
-    <a href="/mehr" class="{{ 'on' if nav_active == 'settings' }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Einstellungen</a>
+    <a href="/mehr" class="{{ 'on' if sec == 'settings' }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Einstellungen</a>
   </div>
 </nav>
 <script>

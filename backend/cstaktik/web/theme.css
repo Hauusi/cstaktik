@@ -155,3 +155,33 @@ a.item:active, a.card:active, .mapbtn:active, .btn:active, .btn2:active, .tlink:
 .mapc-mirage { --mc: 240,170,80; } .mapc-inferno { --mc: 235,105,80; } .mapc-dust2, .mapc-dust_2 { --mc: 222,190,120; }
 .mapc-nuke { --mc: 80,200,190; } .mapc-ancient { --mc: 110,200,120; } .mapc-anubis { --mc: 100,160,255; }
 .mapc-train { --mc: 170,180,195; } .mapc-vertigo { --mc: 175,140,255; } .mapc-overpass { --mc: 160,200,90; }
+
+/* ---- Unter-Navigation (Bereich "Ich") ---- */
+.subnav { display: flex; gap: 4px; padding: 4px; margin: 4px 0 18px; border-radius: 14px; background: var(--surface);
+  border: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.subnav::-webkit-scrollbar { display: none; }
+.subnav a { flex: 1 0 auto; text-align: center; padding: 8px 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600;
+  color: var(--muted); white-space: nowrap; }
+.subnav a.on { background: var(--surface-3); color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,.05) inset; }
+@media (min-width: 960px) { .subnav { display: inline-flex; } .subnav a { flex: 0 0 auto; } }
+
+/* Form auf einen Blick */
+.formw { display: grid; gap: 14px; padding: 18px; border-radius: var(--rad); border: 1px solid var(--line); background:
+  radial-gradient(120% 90% at 100% 0%, rgba(91,157,255,.10), transparent 60%), var(--surface); box-shadow: var(--shadow); }
+.fw-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 650; }
+.fw-h em { font-style: normal; font-size: 13px; color: var(--muted); font-weight: 550; }
+.fw-main { display: grid; grid-template-columns: auto auto 1fr; align-items: end; gap: 12px; }
+.fw-v { font-size: 46px; font-weight: 750; letter-spacing: -.04em; line-height: .95; }
+.fw-l { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.fw-d { align-self: start; margin-top: 6px; padding: 3px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 650;
+  background: var(--surface-3); color: var(--text-2); }
+.fw-d.up { background: var(--win-soft); color: var(--win); } .fw-d.down { background: var(--loss-soft); color: var(--loss); }
+.fw-sp { width: 100%; height: 48px; overflow: visible; }
+.fw-sp path { fill: none; stroke: var(--accent-2); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.fw-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding-top: 12px; border-top: 1px solid var(--line); }
+.fw-res { display: flex; gap: 5px; }
+.fw-res i { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; font: 700 11.5px/1 var(--font);
+  font-style: normal; background: var(--surface-3); color: var(--muted); }
+.fw-res i.r-w { background: var(--win-soft); color: var(--win); } .fw-res i.r-l { background: var(--loss-soft); color: var(--loss); }
+.fw-k { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); } .fw-k b { color: var(--text); font-size: 14px; margin-right: 3px; }

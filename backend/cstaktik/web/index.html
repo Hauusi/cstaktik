@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Dein Coach{% endblock %}
-{% block bodyclass %}{% if coach and tiles %}wide{% endif %}{% endblock %}
+{% block bodyclass %}{% if coach or task %}wide{% endif %}{% endblock %}
 {% block head %}
 <style>
 /* Startseite "Dein Kurs": neues Match (falls da), aktuelle Lektion, Lernpfad. Sonst nur kleine Links. */
@@ -57,62 +57,58 @@
 .cwait { margin: 0; color: var(--muted); }
 .ccard .err { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(240,86,106,.45); color: var(--loss); font-size: 15px; }
 /* Kacheln */
-.tiles-h { margin: 12px 0 10px; }
-.more-tiles { margin-top: 10px; } .more-tiles summary { cursor: pointer; list-style: none; padding: 10px 0; color: var(--orange); font-weight: 700; font-size: 14px; }
-.more-tiles summary::-webkit-details-marker { display: none; } .more-tiles[open] summary { margin-bottom: 4px; }
-.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.hside { display: grid; gap: 14px; min-width: 0; } .hside .tiles-h { margin-top: 10px; }
+/* Deine Aufgabe (groß, oben) */
+.mission { display: grid; gap: 12px; padding: 20px; border-radius: 20px; border: 1px solid var(--accent-line);
+  background: radial-gradient(130% 120% at 0% 0%, rgba(255,143,31,.18), transparent 55%), var(--surface); box-shadow: var(--shadow); }
+.m-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.m-st { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.m-title { font-size: 28px; font-weight: 750; letter-spacing: -.025em; line-height: 1.1; }
+.m-mantra { font-size: 17px; font-weight: 650; font-style: italic; color: var(--orange); }
+.m-steps { display: flex; gap: 6px; } .m-steps i { flex: 1; height: 6px; border-radius: 999px; background: var(--surface-3); }
+.m-steps i.on { background: var(--win); }
+.m-now { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: end; padding-top: 4px; }
+.m-now div { display: grid; gap: 2px; } .m-now div:last-child { text-align: right; }
+.m-now b { font-size: 26px; font-weight: 750; letter-spacing: -.02em; } .m-now b.ok { color: var(--win); } .m-now b.no { color: var(--loss); }
+.m-now span { font-size: 12.5px; color: var(--muted); }
+.m-bars { position: relative; display: flex; align-items: flex-end; gap: 6px; height: 54px; }
+.m-bars span { flex: 1; min-height: 4px; border-radius: 5px; background: #5f6673; } .m-bars span.ok { background: var(--win); }
+.m-bars span.no { background: var(--loss); } .m-bars i { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--text-2); opacity: .7; }
+.m-why { margin: 0; color: var(--text-2); font-size: 14.5px; }
+.m-act { display: flex; gap: 18px; flex-wrap: wrap; padding-top: 4px; }
+.m-act a { color: var(--orange); font-weight: 650; font-size: 14.5px; }
+/* Als Nächstes */
+.dnext { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 14px;
+  border-radius: 14px; background: var(--accent-soft); border: 1px solid var(--accent-line); }
+.dnext .dt { display: grid; gap: 2px; min-width: 0; } .dnext b { font-size: 16px; } .dnext small { color: var(--text-2); font-size: 13px; }
+.dnext .tm { flex: none; color: var(--orange); font-weight: 650; font-size: 13.5px; }
+.dall { margin: 12px 0 0; } .dall > summary { cursor: pointer; color: var(--muted); font-size: 13.5px; font-weight: 600; padding: 4px 0; }
+/* Hinweise des Coaches */
+.hints { display: grid; gap: 10px; }
+.hint { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--rad); border: 1px solid var(--line);
+  background: var(--surface); }
+.hint .hb { flex: none; padding: 4px 9px; border-radius: 999px; background: rgba(91,157,255,.14); color: var(--accent-2);
+  font-size: 12px; font-weight: 700; }
+.hint .ht { display: grid; gap: 2px; min-width: 0; flex: 1; } .hint .ht small { color: var(--muted); font-size: 13px; }
+.hint i { font-style: normal; color: var(--muted); }
+/* Kleine Wege weiter */
+.hlinks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hlinks a { display: grid; gap: 2px; padding: 14px 16px; border-radius: var(--rad); border: 1px solid var(--line); background: var(--surface); }
+.hlinks b { font-size: 15px; } .hlinks span { font-size: 12.5px; color: var(--muted); }
 .hdate { margin-top: 20px; font-size: 13px; font-weight: 550; color: var(--muted); }
 .hero .hdate + h1 { margin-top: 4px; }
-/* Handy: Coach, dann Form, dann Tag, dann Werkzeuge (Form steht im Quelltext in der rechten Spalte) */
-@media (max-width: 979px) {
-  .home > .hside { display: contents; }
-  .home > * { order: 5; } .home > .slim, .home > .jobs { order: 0; }
-  .home > .ccard { order: 1; } .home .formw { order: 2; } .home > .day { order: 3; } .home .tiles-sec { order: 4; }
-}
-/* Form auf einen Blick */
-.formw { display: grid; gap: 14px; padding: 18px; border-radius: var(--rad); border: 1px solid var(--line); background:
-  radial-gradient(120% 90% at 100% 0%, rgba(91,157,255,.10), transparent 60%), var(--surface); box-shadow: var(--shadow); }
-.fw-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 650; }
-.fw-h em { font-style: normal; font-size: 13px; color: var(--muted); font-weight: 550; }
-.fw-main { display: grid; grid-template-columns: auto auto 1fr; align-items: end; gap: 12px; }
-.fw-v { font-size: 46px; font-weight: 750; letter-spacing: -.04em; line-height: .95; }
-.fw-l { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
-.fw-d { align-self: start; margin-top: 6px; padding: 3px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 650;
-  background: var(--surface-3); color: var(--text-2); }
-.fw-d.up { background: var(--win-soft); color: var(--win); } .fw-d.down { background: var(--loss-soft); color: var(--loss); }
-.fw-sp { width: 100%; height: 48px; overflow: visible; }
-.fw-sp path { fill: none; stroke: var(--accent-2); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.fw-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding-top: 12px; border-top: 1px solid var(--line); }
-.fw-res { display: flex; gap: 5px; }
-.fw-res i { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; font: 700 11.5px/1 var(--font);
-  font-style: normal; background: var(--surface-3); color: var(--muted); }
-.fw-res i.r-w { background: var(--win-soft); color: var(--win); } .fw-res i.r-l { background: var(--loss-soft); color: var(--loss); }
-.fw-k { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); } .fw-k b { color: var(--text); font-size: 14px; margin-right: 3px; }
+
 body.wide main { max-width: 560px; }
 @media (min-width: 980px) {
   body.wide main { max-width: 1160px; }
   body.wide .home { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
   body.wide .home > * { grid-column: 1 / -1; }
-  body.wide .home { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-  body.wide .home > .ccard { grid-column: 1; grid-row: 2; }
-  body.wide .home > .day { grid-column: 1; grid-row: 3; }
-  body.wide .home > .hside { grid-column: 2; grid-row: 2 / span 2; align-self: start; }
-  body.wide .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.wide .home { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-auto-flow: row dense; }
+  body.wide .home > .mission { grid-column: 1; grid-row: 2; }
+  body.wide .home > .day { grid-column: 1; grid-row: 3; align-self: start; }
+  body.wide .home > .ccard { grid-column: 2; grid-row: 2 / span 2; align-self: start; }
+  body.wide .home > .hints, body.wide .home > .newm { grid-column: 2; }
+  body.wide .home > .hlinks { grid-column: 1; }
 }
-.tile { position: relative; display: flex; flex-direction: column; gap: 10px; min-height: 132px; padding: 14px; border-radius: 18px;
-  border: 1px solid var(--line); background: var(--surface); transition: border-color .15s; }
-.tile:hover { border-color: rgba(255,159,28,.45); }
-.tico { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: rgba(255,159,28,.12); color: var(--orange); }
-.tico.b { background: rgba(74,138,224,.14); color: #7fb0f0; } .tico.g { background: rgba(63,191,127,.14); color: var(--win); }
-.tico.r { background: rgba(240,86,106,.14); color: var(--loss); }
-.tico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.ttl { font-family: var(--cond); font-weight: 750; font-size: 19px; letter-spacing: -.015em; line-height: 1.05; }
-.tsub { margin-top: auto; color: var(--muted); font-size: 13.5px; line-height: 1.3; } .tsub b { color: var(--text); font-weight: 700; }
-.tbadge { position: absolute; top: 12px; right: 12px; font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 3px 8px; border-radius: 999px;
-  background: var(--accent-2); color: #fff; text-transform: uppercase; }
-.tbar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; } .tbar i { display: block; height: 100%; background: var(--orange); }
 /* Vorbereitung */
 .pm { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
 .pm b { font-size: 16px; } .pm span { display: flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
@@ -191,15 +187,42 @@ body.wide main { max-width: 560px; }
 
   {% if push_hint %}<a class="slim" href="/konto#push"><span>Benachrichtigungen einschalten: Der Coach meldet sich, sobald dein Match ausgewertet ist.</span><i>›</i></a>{% endif %}
 
-  {# 1. Der Coach: ein Satz zum letzten Match, eure Abmachung, Weg in die Nachbesprechung #}
+  {% set q = "?p=" ~ sid if tabs else "" %}
+  {# 1. Deine Aufgabe: das eine Thema, an dem der Coach mit dir arbeitet (Fokus aus den Demos, sonst aktuelle Lektion) #}
+  {% if task or (kurs and kurs.current) %}
+  <section class="mission" data-block="mission">
+    {% if task %}{% set need = goal_cfg.done_after or 2 %}
+    <div class="m-top"><span class="kicker">Deine Aufgabe</span><span class="m-st num">{{ [task.streak, need]|min }} von {{ need }} Matches geschafft</span></div>
+    <div class="m-title">{{ task.title }}</div>
+    {% if task.mantra %}<div class="m-mantra">„{{ task.mantra }}“</div>{% endif %}
+    <div class="m-steps" aria-hidden="true">{% for i in range(need) %}<i class="{{ 'on' if i < task.streak }}"></i>{% endfor %}</div>
+    {% set ms = task.matches[-6:] %}
+    {% if ms %}{% set lm = ms[-1] %}
+    <div class="m-now"><div><b class="num {{ 'ok' if lm.met else 'no' if lm.met is not none }}">{{ lm.rate|string|replace(".", ",") }}</b><span>Fehler pro 10 Runden im letzten Match</span></div>
+      <div><b class="num">≤ {{ task.target|string|replace(".", ",") }}</b><span>dein Ziel</span></div></div>
+    <div class="m-bars" aria-label="Fehler pro 10 Runden je Match seit dem Fokus-Start">{% set top = ((ms|map(attribute="rate")|list) + [task.target, task.baseline])|max * 1.15 or 1 %}
+      {% for m in ms %}<span class="{{ 'ok' if m.met else 'na' if m.met is none else 'no' }}" style="height:{{ (100 * m.rate / top)|round(0)|int + 6 }}%" title="{{ (m.map or '')|replace('de_','')|capitalize }}: {{ m.rate|string|replace('.', ',') }}"></span>{% endfor %}
+      <i style="bottom:{{ (100 * task.target / top)|round(0)|int }}%"></i></div>
+    {% else %}<p class="m-why">Ziel: höchstens <b>{{ task.target|string|replace(".", ",") }}</b> Fehler pro 10 Runden. Dein nächstes Match zählt als erstes.</p>{% endif %}
+    <div class="m-act"><a href="/training{{ q }}">Übung dazu ›</a><a href="/kurs/{{ task.lesson }}{{ q }}">Lektion verstehen ›</a></div>
+    {% else %}
+    <div class="m-top"><span class="kicker">Deine Aufgabe</span>{% if kurs.current.stage %}<span class="m-st">Stufe {{ kurs.current.stage }}</span>{% endif %}</div>
+    <div class="m-title">{{ kurs.current.title }}</div>
+    <p class="m-why">{{ kurs.current.progress }}</p>
+    <div class="m-act"><a href="/kurs/{{ kurs.current.id }}{{ q }}">Lektion öffnen ›</a><a href="/training{{ q }}">Übung ›</a></div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {# 2. Der Coach spricht: zum letzten Match oder vor dem nächsten, mit genau einem nächsten Schritt #}
   {% set talk = coach is not none %}
-  {% if coach %}{% set cv = coach.cv %}{% set d = cv.debrief %}{% set q = "?p=" ~ sid if tabs else "" %}
+  {% if coach %}{% set cv = coach.cv %}{% set d = cv.debrief %}
   <section class="ccard" data-block="coach">
     {% if not coach.done %}
     <div class="kicker">{% if coach.new %}<span class="newb">Neu</span>{% endif %}Coaching-Session · {{ coach.map_label }}{% if coach.score %} <span class="num cb-{{ coach.res }}">{{ coach.score }}</span>{% endif %}{% if coach.when %} · {{ coach.when }}{% endif %}</div>
     {% if coach.say %}<div class="csay"><span class="av" aria-hidden="true">C</span><div class="bub"><div class="who">Dein Coach</div>{% for x in coach.say.lines %}<p>{{ x }}</p>{% endfor %}{% if d and d.headline %}<p>{{ d.headline }}</p>{% endif %}</div></div>
     {% else %}<p class="cquote">{% if d %}„{{ d.headline }}“{% else %}Dein Match ist ausgewertet. Vier Minuten: dein bester Moment, zwei Szenen zum Selbst-Entscheiden, dein Plan fürs nächste Match.{% endif %}</p>{% endif %}
-    <a class="go" href="/m/{{ coach.file }}{{ q }}">Session starten ›</a>
+    <a class="go" href="/m/{{ coach.file }}{{ q }}">Session starten · 4 Min ›</a>
     {% else %}
     <div class="kicker">Vor dem nächsten Match</div>
     {% if coach.say %}<div class="csay"><span class="av" aria-hidden="true">C</span><div class="bub"><div class="who">Dein Coach</div>{% for x in coach.say.lines %}<p>{{ x }}</p>{% endfor %}{% if coach.cueword %}<p><b style="color:var(--orange)">„{{ coach.cueword }}“</b></p>{% endif %}</div></div>
@@ -217,20 +240,10 @@ body.wide main { max-width: 560px; }
   </section>
   {% endif %}
 
-  {% if day %}
-  <section class="day" data-block="day">
-    <div class="day-h"><b>Dein Tag</b><span>{{ day.done }} von {{ day.total }} erledigt</span></div>
-    <div class="day-bar" aria-hidden="true">{% for st in day.steps %}<i class="{{ 'on' if st.done }}"></i>{% endfor %}</div>
-    {% for st in day.steps %}
-    <a class="ds{{ ' done' if st.done }}{{ ' next' if day.next == st.id }}" href="{{ st.href }}" data-step="{{ st.id }}">
-      <span class="ck">{% if st.done %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>{% endif %}</span>
-      <span class="dt"><b>{{ st.title }}</b><small>{{ st.why }}</small></span>
-      <span class="tm">{{ "Jetzt ›" if day.next == st.id else st.time }}</span>
-    </a>
-    {% endfor %}
-    {% if not day.next %}<p class="day-done">Alles erledigt. Viel Erfolg im Match.</p>{% endif %}
-    <a class="ds" href="/woche{{ '?p=' ~ sid if tabs else '' }}" data-step="woche" style="border-top-style:dashed"><span class="ck" style="border-style:dashed"></span><span class="dt"><b>Dein Wochenrückblick</b><small>Was in den letzten 7 Tagen besser und schlechter wurde.</small></span><span class="tm">›</span></a>
-  </section>
+  {% if hints %}
+  <div class="hints" data-block="hints">
+    {% for t in hints %}<a class="hint" href="{{ t.href }}" data-tile="{{ t.id }}"><span class="hb">{{ t.badge }}</span><span class="ht"><b>{{ t.title }}</b><small>{{ t.text }}</small></span><i>›</i></a>{% endfor %}
+  </div>
   {% endif %}
 
   {% if news and not talk %}{% set nm = news[0] %}
@@ -241,26 +254,31 @@ body.wide main { max-width: 560px; }
   </a>
   {% endif %}
 
-  <div class="hside">
-  {% if form %}
-  <a class="formw" href="/stats{{ '?p=' ~ sid if tabs else '' }}" data-block="form">
-    <div class="fw-h"><span>Deine Form</span><em>Letzte {{ form.n }} {{ "Match" if form.n == 1 else "Matches" }} ›</em></div>
-    <div class="fw-main">
-      <div><div class="fw-v num">{{ form.rating }}</div><div class="fw-l">Rating</div></div>
-      {% if form.delta %}<span class="fw-d {{ form.cmp }}">{{ form.delta }}</span>{% endif %}
-      {% if form.spark %}<svg class="fw-sp" viewBox="0 0 {{ form.spark.w }} {{ form.spark.h }}" preserveAspectRatio="none" aria-hidden="true"><path d="{{ form.spark.d }}"/></svg>{% endif %}
-    </div>
-    <div class="fw-row">
-      <div class="fw-res" aria-label="Letzte Ergebnisse">{% for r in form.res %}<i class="r-{{ r or 'n' }}">{{ {'w': 'S', 'l': 'N', 'd': 'U'}.get(r, '–') }}</i>{% endfor %}</div>
-      <div class="fw-k"><span><b class="num">{{ form.won }}–{{ form.lost }}</b> S–N</span>{% if form.kd %}<span><b class="num">{{ form.kd }}</b> K/D</span>{% endif %}{% if form.adr and form.adr != '–' %}<span><b class="num">{{ form.adr }}</b> ADR</span>{% endif %}</div>
-    </div>
-  </a>
+  {# 3. Als Nächstes: der eine nächste Schritt des Tages, der ganze Plan aufklappbar #}
+  {% if day %}{% set nx = day.steps|selectattr("id", "equalto", day.next)|first if day.next else none %}
+  <section class="day" data-block="day">
+    <div class="day-h"><b>{{ "Als Nächstes" if nx else "Heute geschafft" }}</b><span class="num">{{ day.done }} von {{ day.total }} erledigt</span></div>
+    <div class="day-bar" aria-hidden="true">{% for st in day.steps %}<i class="{{ 'on' if st.done }}"></i>{% endfor %}</div>
+    {% if nx %}
+    <a class="dnext" href="{{ nx.href }}"><span class="dt"><b>{{ nx.title }}</b><small>{{ nx.why }}</small></span><span class="tm">{{ nx.time }} ›</span></a>
+    {% else %}<p class="day-done">Alles erledigt. Viel Erfolg im Match.</p>{% endif %}
+    <details class="dall"><summary>Ganzer Tagesplan</summary>
+    {% for st in day.steps %}
+    <a class="ds{{ ' done' if st.done }}{{ ' next' if day.next == st.id }}" href="{{ st.href }}" data-step="{{ st.id }}">
+      <span class="ck">{% if st.done %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>{% endif %}</span>
+      <span class="dt"><b>{{ st.title }}</b><small>{{ st.why }}</small></span>
+      <span class="tm">{{ "Jetzt ›" if day.next == st.id else st.time }}</span>
+    </a>
+    {% endfor %}
+    <a class="ds" href="/woche{{ q }}" data-step="woche" style="border-top-style:dashed"><span class="ck" style="border-style:dashed"></span><span class="dt"><b>Dein Wochenrückblick</b><small>Was in den letzten 7 Tagen besser und schlechter wurde.</small></span><span class="tm">›</span></a>
+    </details>
+  </section>
   {% endif %}
 
-  {% include "home_tiles.html" %}
-  </div>
-
-
+  <nav class="hlinks" data-block="links">
+    <a href="/training{{ q }}"><b>Training</b><span>Übungen, Warm-up, Taktiken</span></a>
+    <a href="/woche{{ q }}"><b>Wochenrückblick</b><span>Was besser wurde</span></a>
+  </nav>
 
   {% if n_history %}{# Matches kommen meist automatisch: Hochladen nur als kleiner Ausweg #}
   <details class="card upbox auto">

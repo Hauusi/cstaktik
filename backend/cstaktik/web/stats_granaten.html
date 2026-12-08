@@ -7,6 +7,7 @@
 <p>Was deine Flashes, HEs und Molotovs bewirkt haben. Gemessen aus den Ereignissen deiner Demo.</p>
 {% endblock %}
 {% block content %}
+{% set ich_tab = "granaten" %}{% include "ich_tabs.html" %}
 {% if tabs %}<div class="ptabs">{% for t in tabs %}<a href="/granaten?p={{ t.sid }}" class="{{ 'on' if t.on }}">{{ t.name }}</a>{% endfor %}</div>{% endif %}
 <a class="back" href="/{% if tabs %}?p={{ sid }}{% endif %}">‹ Zurück zum Coach</a>
 {% if not v %}

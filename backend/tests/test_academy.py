@@ -120,8 +120,7 @@ def test_pages_and_answer_endpoint():
     assert a.post("/wissen/antwort", json={"qid": "xx", "pick": 0}, headers=O).status_code == 400
     a.post("/wissen/antwort", json={"qid": "tr2", "pick": 0, "p": BRO}, headers=O)  # eingeloggt zählt nur der eigene
     assert not drills.load(BRO).get("quiz") and "tr2" in drills.load(ME)["quiz"]
-    home = a.get("/").text
-    assert 'data-tile="wissen"' in home
+    assert 'data-tile="wissen"' in a.get("/training").text  # Werkzeug-Kachel steht im Training
 
 
 def test_warmup_quiz_imagery_and_session_link():
