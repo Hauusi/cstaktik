@@ -73,7 +73,11 @@
 .m-bars { position: relative; display: flex; align-items: flex-end; gap: 6px; height: 54px; }
 .m-bars span { flex: 1; min-height: 4px; border-radius: 5px; background: #5f6673; } .m-bars span.ok { background: var(--win); }
 .m-bars span.no { background: var(--loss); } .m-bars i { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--text-2); opacity: .7; }
-.m-why { margin: 0; color: var(--text-2); font-size: 14.5px; }
+.m-why { margin: 0; color: var(--text-2); font-size: 14.5px; } .m-why b { color: var(--text); }
+.m-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
+.m-leg span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 3px; vertical-align: -1px; background: #5f6673; }
+.m-leg .ok::before { background: var(--win); } .m-leg .no::before { background: var(--loss); }
+.m-leg .ln::before { height: 0; width: 12px; border-radius: 0; border-top: 1.5px dashed var(--text-2); background: none; vertical-align: 3px; }
 .m-act { display: flex; gap: 18px; flex-wrap: wrap; padding-top: 4px; }
 .m-act a { color: var(--orange); font-weight: 650; font-size: 14.5px; }
 /* Als Nächstes */
@@ -103,9 +107,9 @@ body.wide main { max-width: 560px; }
   body.wide .home { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
   body.wide .home > * { grid-column: 1 / -1; }
   body.wide .home { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-auto-flow: row dense; }
-  body.wide .home > .mission { grid-column: 1; grid-row: 2; }
+  body.wide .home > .ccard { grid-column: 1; grid-row: 2; }
   body.wide .home > .day { grid-column: 1; grid-row: 3; align-self: start; }
-  body.wide .home > .ccard { grid-column: 2; grid-row: 2 / span 2; align-self: start; }
+  body.wide .home > .mission { grid-column: 2; grid-row: 2 / span 2; align-self: start; }
   body.wide .home > .hints, body.wide .home > .newm { grid-column: 2; }
   body.wide .home > .hlinks { grid-column: 1; }
 }
@@ -188,33 +192,8 @@ body.wide main { max-width: 560px; }
   {% if push_hint %}<a class="slim" href="/konto#push"><span>Benachrichtigungen einschalten: Der Coach meldet sich, sobald dein Match ausgewertet ist.</span><i>›</i></a>{% endif %}
 
   {% set q = "?p=" ~ sid if tabs else "" %}
-  {# 1. Deine Aufgabe: das eine Thema, an dem der Coach mit dir arbeitet (Fokus aus den Demos, sonst aktuelle Lektion) #}
-  {% if task or (kurs and kurs.current) %}
-  <section class="mission" data-block="mission">
-    {% if task %}{% set need = goal_cfg.done_after or 2 %}
-    <div class="m-top"><span class="kicker">Deine Aufgabe</span><span class="m-st num">{{ [task.streak, need]|min }} von {{ need }} Matches geschafft</span></div>
-    <div class="m-title">{{ task.title }}</div>
-    {% if task.mantra %}<div class="m-mantra">„{{ task.mantra }}“</div>{% endif %}
-    <div class="m-steps" aria-hidden="true">{% for i in range(need) %}<i class="{{ 'on' if i < task.streak }}"></i>{% endfor %}</div>
-    {% set ms = task.matches[-6:] %}
-    {% if ms %}{% set lm = ms[-1] %}
-    <div class="m-now"><div><b class="num {{ 'ok' if lm.met else 'no' if lm.met is not none }}">{{ lm.rate|string|replace(".", ",") }}</b><span>Fehler pro 10 Runden im letzten Match</span></div>
-      <div><b class="num">≤ {{ task.target|string|replace(".", ",") }}</b><span>dein Ziel</span></div></div>
-    <div class="m-bars" aria-label="Fehler pro 10 Runden je Match seit dem Fokus-Start">{% set top = ((ms|map(attribute="rate")|list) + [task.target, task.baseline])|max * 1.15 or 1 %}
-      {% for m in ms %}<span class="{{ 'ok' if m.met else 'na' if m.met is none else 'no' }}" style="height:{{ (100 * m.rate / top)|round(0)|int + 6 }}%" title="{{ (m.map or '')|replace('de_','')|capitalize }}: {{ m.rate|string|replace('.', ',') }}"></span>{% endfor %}
-      <i style="bottom:{{ (100 * task.target / top)|round(0)|int }}%"></i></div>
-    {% else %}<p class="m-why">Ziel: höchstens <b>{{ task.target|string|replace(".", ",") }}</b> Fehler pro 10 Runden. Dein nächstes Match zählt als erstes.</p>{% endif %}
-    <div class="m-act"><a href="/training{{ q }}">Übung dazu ›</a><a href="/kurs/{{ task.lesson }}{{ q }}">Lektion verstehen ›</a></div>
-    {% else %}
-    <div class="m-top"><span class="kicker">Deine Aufgabe</span>{% if kurs.current.stage %}<span class="m-st">Stufe {{ kurs.current.stage }}</span>{% endif %}</div>
-    <div class="m-title">{{ kurs.current.title }}</div>
-    <p class="m-why">{{ kurs.current.progress }}</p>
-    <div class="m-act"><a href="/kurs/{{ kurs.current.id }}{{ q }}">Lektion öffnen ›</a><a href="/training{{ q }}">Übung ›</a></div>
-    {% endif %}
-  </section>
-  {% endif %}
-
-  {# 2. Der Coach spricht: zum letzten Match oder vor dem nächsten, mit genau einem nächsten Schritt #}
+  {# 1. Der Coach spricht (oben, Nutzer-Test: der wichtigste Knopf lag unter der Fokus-Karte): nach dem Match die
+     Session, vor dem Match Plan und Warm-up #}
   {% set talk = coach is not none %}
   {% if coach %}{% set cv = coach.cv %}{% set d = cv.debrief %}
   <section class="ccard" data-block="coach">
@@ -240,6 +219,34 @@ body.wide main { max-width: 560px; }
   </section>
   {% endif %}
 
+  {# 2. Dein Fokus: das eine Thema, an dem der Coach mit dir arbeitet (aus den Demos, sonst aktuelle Lektion) #}
+  {% if task or (kurs and kurs.current) %}
+  <section class="mission" data-block="mission">
+    {% if task %}{% set need = goal_cfg.done_after or 2 %}
+    <div class="m-top"><span class="kicker">Dein Fokus</span><span class="m-st num">{{ [task.streak, need]|min }} von {{ need }} Matches geschafft</span></div>
+    <div class="m-title">{{ task.title }}</div>
+    {% if task.mantra %}<div class="m-mantra">„{{ task.mantra }}“</div>{% endif %}
+    {% if task.fault %}<p class="m-why"><b>Als Fehler zählt:</b> {{ task.fault }}</p>{% endif %}
+    <div class="m-steps" aria-hidden="true">{% for i in range(need) %}<i class="{{ 'on' if i < task.streak }}"></i>{% endfor %}</div>
+    {% set ms = task.matches[-6:] %}
+    {% if ms %}{% set lm = ms[-1] %}
+    <div class="m-now"><div><b class="num {{ 'ok' if lm.met else 'no' if lm.met is not none }}">{{ lm.rate|string|replace(".", ",") }}</b><span>Fehler pro 10 Runden im letzten Match</span></div>
+      <div><b class="num">≤ {{ task.target|string|replace(".", ",") }}</b><span>dein Ziel</span></div></div>
+    <div class="m-bars" aria-label="Fehler pro 10 Runden je Match seit dem Fokus-Start">{% set top = ((ms|map(attribute="rate")|list) + [task.target, task.baseline])|max * 1.15 or 1 %}
+      {% for m in ms %}<span class="{{ 'ok' if m.met else 'na' if m.met is none else 'no' }}" style="height:{{ (100 * m.rate / top)|round(0)|int + 6 }}%" title="{{ (m.map or '')|replace('de_','')|capitalize }}: {{ m.rate|string|replace('.', ',') }}"></span>{% endfor %}
+      <i style="bottom:{{ (100 * task.target / top)|round(0)|int }}%"></i></div>
+    <div class="m-leg"><span class="ok">Ziel geschafft</span><span class="no">verfehlt</span><span class="na">noch zu wenig Runden</span><span class="ln">Ziel</span></div>
+    {% else %}<p class="m-why">Ziel: höchstens <b>{{ task.target|string|replace(".", ",") }}</b> Fehler pro 10 Runden. Dein nächstes Match zählt als erstes.</p>{% endif %}
+    <div class="m-act"><a href="/training{{ q }}">Übungen ›</a><a href="/kurs/{{ task.lesson }}{{ q }}">Erklärung ›</a></div>
+    {% else %}
+    <div class="m-top"><span class="kicker">Dein Fokus</span>{% if kurs.current.stage %}<span class="m-st">Stufe {{ kurs.current.stage }}</span>{% endif %}</div>
+    <div class="m-title">{{ kurs.current.title }}</div>
+    <p class="m-why">{{ kurs.current.progress }}</p>
+    <div class="m-act"><a href="/kurs/{{ kurs.current.id }}{{ q }}">Erklärung ›</a><a href="/training{{ q }}">Übungen ›</a></div>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if hints %}
   <div class="hints" data-block="hints">
     {% for t in hints %}<a class="hint" href="{{ t.href }}" data-tile="{{ t.id }}"><span class="hb">{{ t.badge }}</span><span class="ht"><b>{{ t.title }}</b><small>{{ t.text }}</small></span><i>›</i></a>{% endfor %}
@@ -254,24 +261,19 @@ body.wide main { max-width: 560px; }
   </a>
   {% endif %}
 
-  {# 3. Als Nächstes: der eine nächste Schritt des Tages, der ganze Plan aufklappbar #}
-  {% if day %}{% set nx = day.steps|selectattr("id", "equalto", day.next)|first if day.next else none %}
+  {# 3. Heute: ein Plan für den Tag, höchstens 3 offene Schritte, der nächste hervorgehoben #}
+  {% if day %}{% set open_steps = day.steps|rejectattr("done")|list %}
   <section class="day" data-block="day">
-    <div class="day-h"><b>{{ "Als Nächstes" if nx else "Heute geschafft" }}</b><span class="num">{{ day.done }} von {{ day.total }} erledigt</span></div>
+    <div class="day-h"><b>Heute</b><span class="num">{{ day.done }} von {{ day.total }} erledigt</span></div>
     <div class="day-bar" aria-hidden="true">{% for st in day.steps %}<i class="{{ 'on' if st.done }}"></i>{% endfor %}</div>
-    {% if nx %}
-    <a class="dnext" href="{{ nx.href }}"><span class="dt"><b>{{ nx.title }}</b><small>{{ nx.why }}</small></span><span class="tm">{{ nx.time }} ›</span></a>
-    {% else %}<p class="day-done">Alles erledigt. Viel Erfolg im Match.</p>{% endif %}
-    <details class="dall"><summary>Ganzer Tagesplan</summary>
-    {% for st in day.steps %}
-    <a class="ds{{ ' done' if st.done }}{{ ' next' if day.next == st.id }}" href="{{ st.href }}" data-step="{{ st.id }}">
-      <span class="ck">{% if st.done %}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>{% endif %}</span>
+    {% for st in open_steps[:3] %}
+    <a class="ds{{ ' next' if day.next == st.id }}" href="{{ st.href }}" data-step="{{ st.id }}">
+      <span class="ck"></span>
       <span class="dt"><b>{{ st.title }}</b><small>{{ st.why }}</small></span>
       <span class="tm">{{ "Jetzt ›" if day.next == st.id else st.time }}</span>
     </a>
+    {% else %}<p class="day-done">Alles erledigt. Viel Erfolg im Match.</p>
     {% endfor %}
-    <a class="ds" href="/woche{{ q }}" data-step="woche" style="border-top-style:dashed"><span class="ck" style="border-style:dashed"></span><span class="dt"><b>Dein Wochenrückblick</b><small>Was in den letzten 7 Tagen besser und schlechter wurde.</small></span><span class="tm">›</span></a>
-    </details>
   </section>
   {% endif %}
 

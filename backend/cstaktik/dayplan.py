@@ -52,7 +52,7 @@ def build(sid: str, coach: dict | None, slot: dict | None, q: str = "", now: dat
         done = any((x.get("date") or "")[:10] == local and x.get("lesson") == lesson for x in (slot or {}).get("drills") or [])
         steps.append({"id": "drill", "title": f"Übung: {dr['name']}", "time": f"{dr['minutes']} Min",
                       "href": f"/kurs/{lesson}{q}#ueben", "done": done,
-                      "why": f"Gezielt an deiner Lektion „{course_texts.LESSONS[lesson]['title']}“, mit klarem Ziel."})
+                      "why": f"Gezielt an deinem Fokus „{course_texts.LESSONS[lesson]['title']}“, mit klarem Ziel."})
     tid = _topic_today(sid, lesson, d)
     if tid:
         qids = {x["id"] for x in academy.TOPICS[tid]["quiz"]}

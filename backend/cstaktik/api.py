@@ -852,6 +852,10 @@ def index(p: str = "") -> str:
             coach["say"]["lines"].append(f"Und zu zweit mit {names.get(_mate, 'deinem Mitspieler')}: „{_dp['text'].rstrip('.')}.“")
     # Deine Aufgabe: der laufende Fokus (Titel, Schlagwort, Serie, Werte je Match); ohne Fokus die aktuelle Lektion
     task = next((a for a in _auftrag(hist) if a["sid"] == sid), None) if sid and hist else None
+    if task:  # was als Fehler zählt, in einem Satz (dieselbe Definition wie im Training)
+        from cstaktik.curriculum import TEACH
+
+        task = dict(task, fault=(TEACH.get(task["lesson"]) or {}).get("fault"))
     # Hinweise des Coaches (wartende Frage im Gespräch, fällige Wissens-Themen) aus denselben Daten wie die Werkzeuge
     hints = [t for t in _home_tiles(hist, sid, coach, kurs, tabs) if t["id"] in ("gespraech", "wissen") and t.get("badge")]
     return _env.get_template("index.html").render(coach=coach, day=day, task=task, hints=hints,
@@ -893,7 +897,15 @@ def _pq(tabs, sid) -> str:
     return f"?p={sid}" if tabs and sid else ""
 
 
+_TILE_IS_NAV = {"training", "matches", "fortschritt"}  # stehen schon in der Navigation (Nutzer-Test: doppelte Wege)
+
+
 def _home_tiles(hist: list[dict], sid: str | None, coach: dict | None, kurs: dict | None, tabs) -> list[dict]:
+    """Werkzeug-Kacheln ohne die, die nur einen Hauptbereich der Navigation öffnen."""
+    return [t for t in _all_tiles(hist, sid, coach, kurs, tabs) if t["id"] not in _TILE_IS_NAV]
+
+
+def _all_tiles(hist: list[dict], sid: str | None, coach: dict | None, kurs: dict | None, tabs) -> list[dict]:
     """Kacheln der Startseite: Symbol, Titel und ein echter Wert aus den Matches (fehlt er, ein erklärender Satz)."""
     from markupsafe import Markup, escape
 
@@ -2280,7 +2292,7 @@ async def duo_plan(request: Request) -> JSONResponse:
     try:
         plan = duo.set_plan(sid, mate, str(body.get("key") or ""), sid, pipeline.coaching_now())
     except ValueError:
-        raise HTTPException(400, "Unbekannte Abmachung.") from None
+        raise HTTPException(400, "Unbekannter Plan.") from None
     return JSONResponse({"ok": True, "text": plan["text"]})
 
 
@@ -2396,7 +2408,7 @@ async def training_deal(request: Request) -> JSONResponse:
         raise HTTPException(400, "Ungültige Anfrage.")
     sid, lesson, report = str(data.get("sid") or ""), str(data.get("lesson") or ""), str(data.get("report") or "")
     if sid != me:
-        raise HTTPException(403, "Nur deine eigene Abmachung.")
+        raise HTTPException(403, "Nur dein eigener Plan.")
     from cstaktik import accounts, history
     from cstaktik.coach_voice import LESSONS
     from cstaktik.curriculum import TEACH

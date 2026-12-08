@@ -32,9 +32,9 @@
 <h2 id="plan">Übungen für deinen Fokus</h2>
 {% if plan %}
 <div class="kpis num">
-  <div><b>{{ chk.done }}/{{ chk.total }}</b><span>Aufgaben</span></div>
-  <div><b class="{{ 'ok' if chk.matches >= chk.need }}">{{ chk.matches }}/{{ chk.need }}</b><span>Matches</span></div>
-  <div><b class="{{ '' if chk.met is none else ('ok' if chk.met else 'no') }}">{{ chk.rate|string|replace(".", ",") if chk.rate is not none else "–" }}</b><span>Fehler / 10 Runden</span>{% if chk.target is defined %}<span style="display:block">Ziel ≤ {{ chk.target|string|replace(".", ",") }}</span>{% endif %}</div>
+  <div><b>{{ chk.done }}/{{ chk.total }}</b><span>Übungen erledigt</span></div>
+  <div><b class="{{ 'ok' if chk.matches >= chk.need }}">{{ chk.matches }}</b><span>Matches gespielt, {{ chk.need }} nötig</span></div>
+  <div><b class="{{ '' if chk.met is none else ('ok' if chk.met else 'no') }}">{{ chk.rate|string|replace(".", ",") if chk.rate is not none else "–" }}</b><span>Fehler pro 10 Runden</span>{% if chk.target is defined %}<span style="display:block">Ziel ≤ {{ chk.target|string|replace(".", ",") }}</span>{% endif %}</div>
 </div>
 {% if fault %}<div class="fdef"><b>Als Fehler zählt:</b> {{ fault }}</div>{% endif %}
 <div class="small muted num" style="margin-top:6px">Diese Woche: {{ chk.count }}x in {{ chk.rounds }} Runden.{% if chk.met is defined and chk.met is none %} Ein Urteil gibt es ab {{ goal_cfg.min_master_rounds }} Runden.{% endif %}</div>
@@ -68,7 +68,7 @@
 <h2>Letzte Wochen</h2>
 <div class="card">
 {% for w in past %}<div class="num" style="padding:6px 0;border-bottom:1px solid var(--line)"><b>{{ w.from }}–{{ w.to }}</b> · {{ w.title }}
-  <div class="small muted">Aufgaben {{ w.done }}/{{ w.total }} · Matches {{ w.matches }} · Fehler {{ w.rate|string|replace(".", ",") if w.rate is not none else "–" }} pro 10 Runden</div></div>{% endfor %}
+  <div class="small muted">Übungen {{ w.done }}/{{ w.total }} · Matches {{ w.matches }} · Fehler {{ w.rate|string|replace(".", ",") if w.rate is not none else "–" }} pro 10 Runden</div></div>{% endfor %}
 </div>
 {% endif %}
 </div>

@@ -335,7 +335,7 @@ def home_message(h: dict | None, sid: str, lid: str | None, hist: list[dict], sl
         return {"lines": lines, "mode": "session"}
     lines = [hi]
     if plan and plan.get("text"):
-        lines.append(f"Vor dem nächsten Match: Denk an unsere Abmachung. „{plan['text'].rstrip('.')}.“")
+        lines.append(f"Vor dem nächsten Match: Denk an deinen Plan. „{plan['text'].rstrip('.')}.“")
         if plan.get("if_obstacle"):
             lines.append(f"Und falls es schwierig wird: {plan['if_obstacle']}")
     else:
@@ -372,7 +372,7 @@ def map_brief(hist: list[dict], sid: str, map_name: str, plan: dict | None = Non
             weak = min(sides, key=sides.get)
             if abs(sides["t"] - sides["ct"]) >= 10:
                 out.append(f"Als T gewinnt ihr hier {sides['t']} % der Runden, als CT {sides['ct']} %. "
-                           f"Die {weak.upper()}-Seite ist eure Baustelle auf {label}.")
+                           f"Die {weak.upper()}-Seite ist eure Schwäche auf {label}.")
             else:
                 out.append(f"Als T gewinnt ihr hier {sides['t']} % der Runden, als CT {sides['ct']} %.")
         les = Counter()
@@ -391,7 +391,7 @@ def map_brief(hist: list[dict], sid: str, map_name: str, plan: dict | None = Non
                 out.append(f"Am häufigsten stirbst du in {place(pl)} ({k} von {len(deaths)} Toden). "
                            "Dort zuerst vorzielen oder Granate.")
     if plan and plan.get("text"):
-        out.append(f"Deine Abmachung gilt auch hier: „{plan['text'].rstrip('.')}.“")
+        out.append(f"Dein Plan gilt auch hier: „{plan['text'].rstrip('.')}.“")
     if duo_plan and duo_plan.get("text"):
         out.append(f"Und zu zweit: „{duo_plan['text'].rstrip('.')}.“")
     if cue:

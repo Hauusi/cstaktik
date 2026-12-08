@@ -145,7 +145,7 @@ def build(hist: list[dict], sid: str, cfg: dict | None = None) -> dict | None:
         elif rows and all(r["status"] == "sitzt" for r in rows):
             verdict, why = "staerke", "Alle Lektionen dieses Bereichs sitzen laut deinen letzten Matches."
         elif known:
-            verdict, why = "rahmen", "Keine Baustelle. Für „sitzt“ braucht der Coach noch mehr Runden."
+            verdict, why = "rahmen", "Keine Schwäche. Für „sitzt“ braucht der Coach noch mehr Runden."
         else:
             verdict, why = "offen", "Noch zu wenige Runden für ein Urteil."
         mets = []

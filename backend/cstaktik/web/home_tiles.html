@@ -43,13 +43,9 @@
 {% endmacro %}
 {# Weniger auf einmal (kognitive Belastung): Werkzeuge vor dem Match sichtbar, der Rest aufklappbar. Kurs, CS-Wissen und
    Warm-up stehen schon im Tagesplan. #}
-{% set FIRST = ["taktiken", "lineups", "briefing", "gespraech"] %}
 {% if tiles %}
 <section class="tiles-sec" data-block="tiles">
-  <h2 class="tiles-h">Deine Werkzeuge</h2>
-  <div class="tiles">{% for t in tiles if t.id in FIRST %}{{ tile(t) }}{% endfor %}</div>
-  {% set rest = tiles|rejectattr("id", "in", FIRST)|list %}
-  {% if rest %}<details class="more-tiles"><summary>Weitere Werkzeuge ({{ rest|length }})</summary>
-  <div class="tiles">{% for t in rest %}{{ tile(t) }}{% endfor %}</div></details>{% endif %}
+  <h2 class="tiles-h">Alle Werkzeuge</h2>
+  <div class="tiles">{% for t in tiles %}{{ tile(t) }}{% endfor %}</div>
 </section>
 {% endif %}

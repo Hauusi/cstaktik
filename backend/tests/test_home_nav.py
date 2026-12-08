@@ -37,31 +37,32 @@ def _login():
 
 
 def test_home_is_coach_focus_cards():
-    """Coach im Mittelpunkt (Nutzer: "kein Coach, eher wie csstats"): oben die Aufgabe, dann der Coach, dann der eine
-    nächste Schritt. Keine Werkzeug-Kacheln und keine Stats auf der Startseite (stehen im Training bzw. unter "Ich")."""
+    """Coach im Mittelpunkt (Nutzer: "kein Coach, eher wie csstats"; Nutzer-Test: der wichtigste Knopf lag zu tief):
+    oben der Coach, dann dein Fokus (mit dem, was als Fehler zählt), dann "Heute" mit höchstens 3 offenen Schritten.
+    Keine Werkzeug-Kacheln und keine Stats auf der Startseite (stehen im Training bzw. unter "Ich")."""
     _entry("m1", "2999-01-01T10:00")
     _entry("m2", "2999-01-02T10:00")
     _focus()
     c = _login()
     home = c.get("/").text
-    assert re.findall(r'data-block="([a-z-]+)"', home) == ["mission", "coach", "day", "links"]
-    mission = home[home.index('data-block="mission"'):home.index('data-block="coach"')]
-    assert "Deine Aufgabe" in mission and LESSONS["utility"][0] in mission
+    assert re.findall(r'data-block="([a-z-]+)"', home) == ["coach", "mission", "day", "links"]
+    mission = home[home.index('data-block="mission"'):home.index('data-block="day"')]
+    assert "Dein Fokus" in mission and LESSONS["utility"][0] in mission and "Als Fehler zählt:" in mission
     assert "0,8" in mission and "≤ 1,0" in mission and "von 2 Matches geschafft" in mission
     assert 'href="/kurs/utility"' in mission and 'href="/training"' in mission
-    card = home[home.index('data-block="coach"'):home.index('data-block="day"')]
+    card = home[home.index('data-block="coach"'):home.index('data-block="mission"')]
     assert "Neu" in card and "Mirage" in card and "13:7" in card and 'href="/m/m2.html"' in card
     day = home[home.index('data-block="day"'):home.index('data-block="links"')]
-    assert re.findall(r'data-step="([a-z]+)"', day) == ["session", "drill", "wissen", "warmup", "woche"]
-    assert "0 von 4 erledigt" in day and "Als Nächstes" in day and "Ganzer Tagesplan" in day
+    assert re.findall(r'data-step="([a-z]+)"', day) == ["session", "drill", "wissen"]  # höchstens 3 offene
+    assert "0 von 4 erledigt" in day and "Heute" in day
     assert "data-tile=" not in home and 'data-block="form"' not in home and "Demo selbst hochladen" in home
     tr = c.get("/training").text  # alle Werkzeuge jetzt im Training
     tiles = re.findall(r'data-tile="([a-z]+)"', tr)
-    assert tiles == ["gespraech", "taktiken", "lineups", "briefing", "kurs", "wissen", "granaten", "duelle", "training",
-                     "clips", "matches", "fortschritt"]
-    assert "Weitere Werkzeuge (8)" in tr and "Der KI-Coach ist noch nicht eingerichtet" in tr
+    # ohne Kacheln, die nur einen Hauptbereich öffnen (Training, Matches, Fortschritt stehen in der Navigation)
+    assert tiles == ["gespraech", "kurs", "wissen", "granaten", "duelle", "taktiken", "lineups", "briefing", "clips"]
+    assert "Alle Werkzeuge" in tr and "Der KI-Coach ist noch nicht eingerichtet" in tr
     for href in ("/granaten", "/duelle", "/playbook/de_mirage", "/lineups/de_mirage", "/briefing/de_mirage",
-                 "/warmup", "/matches", "/progress", "/coach/m2.html"):
+                 "/coach/m2.html"):
         assert re.search(rf'href="{re.escape(href)}(\?p=\d+)?"', tr), href
 
 

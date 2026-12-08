@@ -78,7 +78,7 @@
   {% else %}{% set rec = duo.options|selectattr("rec")|first %}
   <p class="wduo-s">Mein Vorschlag für euch beide:</p><p class="wduo-t">„{{ rec.text }}“</p>
   <button type="button" class="dr-o pick" data-duokey="{{ rec.key }}" style="margin-top:10px;text-align:center;font-weight:700">Abgemacht</button>{% endif %}
-  <details class="wduo-o"><summary>{{ "Abmachung ändern" if duo.plan else "Andere Abmachung wählen" }}</summary>
+  <details class="wduo-o"><summary>{{ "Plan ändern" if duo.plan else "Anderen Plan wählen" }}</summary>
     {% for o in duo.options %}<button type="button" class="dr-o{{ ' pick' if duo.plan and duo.plan.key == o.key }}" data-duokey="{{ o.key }}">{{ o.text }}</button>{% endfor %}
   </details>
   {% if duo.mate_plan %}<p class="wduo-s">{{ duo.mate_name or "Dein Mitspieler" }} arbeitet gerade an „{{ duo.mate_plan.title }}“. Sagt euch vor dem Match kurz eure Pläne.</p>{% endif %}

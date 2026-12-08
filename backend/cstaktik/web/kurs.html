@@ -139,7 +139,7 @@
   {% if extras.lineups %}<div class="lus">{% for lu in extras.lineups %}<a href="{{ lu.href }}"><span>{{ lu.label }}{% if lu.side %} ({{ lu.side }}){% endif %}</span><i>›</i></a>{% endfor %}</div>{% endif %}
   <a class="more" href="{{ extras.mapbook }}">Map-Buch {{ extras.map_label }} öffnen ›</a>
   {% endif %}
-  {% if sid %}<div><a class="more" href="/training?p={{ sid }}">Alle Übungen und der Wochenplan ›</a></div>{% endif %}
+  {% if sid %}<div><a class="more" href="/training?p={{ sid }}">Alle Übungen zu deinem Fokus ›</a></div>{% endif %}
 </section>
 
 {# 5. Prüfen #}

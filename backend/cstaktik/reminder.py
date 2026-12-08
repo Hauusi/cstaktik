@@ -43,7 +43,7 @@ def message(sid: str | None) -> dict:
     from cstaktik import course_texts, drills
 
     plan = drills.current_plan(sid) if sid else None
-    body = (f"Deine Abmachung: {plan['text']}" if plan and plan.get("text") else
+    body = (f"Dein Plan: {plan['text']}" if plan and plan.get("text") else
             "Zwei Minuten Warm-up: Plan, Kopfkino, Szenen.")
     cue = course_texts.CUEWORDS.get((plan or {}).get("lesson") or "")
     if cue:

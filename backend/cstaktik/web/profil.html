@@ -54,7 +54,7 @@
 </style>
 {% endblock %}
 {% block hero %}
-<h1>Fortschritt{% if p and tabs|length <= 1 %} · {{ p.name }}{% endif %}</h1>
+<h1>Ich{% if p and tabs|length <= 1 and p.name and p.name != 'Ich' %} · {{ p.name }}{% endif %}</h1>
 {% if tabs|length > 1 %}<div class="ptabs">{% for t in tabs %}<a href="/progress?p={{ t.sid }}" class="{{ 'on' if t.on }}">{{ t.name }}</a>{% endfor %}</div>{% endif %}
 <p>{% if p %}{{ p.n_matches }} Match{{ "es" if p.n_matches != 1 }} ausgewertet. Hier das Wichtigste, alles andere unter Details.{% else %}Noch keine Matches.{% endif %}</p>
 {% endblock %}
@@ -66,11 +66,11 @@
 {% if sp %}{% set q = "?p=" ~ p.sid if tabs|length > 1 else "" %}
 <section class="sp" data-block="spielerprofil">
   <div class="sp-h"><h2>Wo du stehst</h2><span>letzte {{ sp.n }} {{ "Match" if sp.n == 1 else "Matches" }}{% if sp.rating %} · Rating {{ sp.rating }}{% endif %}</span></div>
-  <p class="sp-sum">{% if sp.weak %}Baustelle: <b>{{ sp.weak|join(", ") }}</b>. {% endif %}{% if sp.strengths %}Stärke: <b>{{ sp.strengths|join(", ") }}</b>. {% endif %}Jeder Bereich des Spiels aus deinen Demos{% if sp.has_prev %}, mit Vergleich zu den {{ sp.prev_n if sp.prev_n < 10 else 10 }} Matches davor{% endif %}.</p>
+  <p class="sp-sum">{% if sp.weak %}Schwäche: <b>{{ sp.weak|join(", ") }}</b>. {% endif %}{% if sp.strengths %}Stärke: <b>{{ sp.strengths|join(", ") }}</b>. {% endif %}Jeder Bereich des Spiels aus deinen Demos{% if sp.has_prev %}, mit Vergleich zu den {{ sp.prev_n if sp.prev_n < 10 else 10 }} Matches davor{% endif %}.</p>
   <div class="spg">
   {% for a in sp.areas %}
     <div class="ar {{ a.verdict or '' }}" data-area="{{ a.key }}">
-      <div class="ar-t"><b>{{ a.title }}</b>{% if a.verdict %}<span class="vchip {{ a.verdict }}">{{ {"baustelle": "Baustelle", "staerke": "Stärke", "rahmen": "Im Rahmen", "offen": "Zu wenig Daten"}[a.verdict] }}</span>{% endif %}</div>
+      <div class="ar-t"><b>{{ a.title }}</b>{% if a.verdict %}<span class="vchip {{ a.verdict }}">{{ {"baustelle": "Schwäche", "staerke": "Stärke", "rahmen": "Im Rahmen", "offen": "Zu wenig Daten"}[a.verdict] }}</span>{% endif %}</div>
       <p class="ar-w">{{ a.why }}</p>
       {% if a.metrics %}<details class="arm"{% if a.verdict == "baustelle" %} open{% endif %}><summary>{{ a.metrics|length }} {{ "Zahl" if a.metrics|length == 1 else "Zahlen" }} dazu</summary>{% endif %}
       {% for m in a.metrics %}
@@ -95,7 +95,7 @@
     <div class="big num">{{ kurs.done }} von {{ kurs.total }}</div>
     <div class="fl">Lektionen geschafft.{% if kurs.settled %} {{ "Eine weitere sitzt" if kurs.settled == 1 else kurs.settled ~ " weitere sitzen" }} laut deinen Matches schon.{% endif %}</div>
     {% if kurs.current %}<div class="fl">Gerade dran ist <b>{{ kurs.current.title }}</b>{% if kurs.current.stage %} aus der Stufe {{ kurs.current.stage }}{% endif %}. {{ kurs.current.progress }}</div>
-    {% else %}<div class="fl">Gerade ist keine Lektion eine Baustelle.</div>{% endif %}
+    {% else %}<div class="fl">Gerade ist keine Lektion eine Schwäche.</div>{% endif %}
     <a class="more" href="{% if kurs.current %}/kurs/{{ kurs.current.id }}{% else %}/{% endif %}{% if tabs|length > 1 %}?p={{ p.sid }}{% endif %}" style="display:inline-flex;align-items:center;min-height:40px;margin-top:6px;color:var(--orange);font-weight:700">{{ "Lektion öffnen ›" if kurs.current else "Zum Kurs ›" }}</a>
     <div class="src">Gezählt aus deinen letzten Matches, Grenzen je Lektion in den Coach-Regeln.</div>
   </section>
@@ -158,10 +158,10 @@
   {# 3. Stärke und Baustelle: nur bei klarer Datenlage #}
   {% if sw.strong or sw.weak %}
   <section class="card" data-block="staerke">
-    <div class="kick">Stärke und Baustelle</div>
+    <div class="kick">Stärke und Schwäche</div>
     <div class="sw">
       {% if sw.strong %}<a class="good" href="{{ sw.strong.href }}"><span class="tag">Stärke</span><b>{{ sw.strong.title }}</b><p>{{ sw.strong.text }}</p><div class="src">{{ sw.strong.src }}</div></a>{% endif %}
-      {% if sw.weak %}<a class="bad" href="{{ sw.weak.href }}"><span class="tag">Baustelle</span><b>{{ sw.weak.title }}</b><p>{{ sw.weak.text }}</p><div class="src">{{ sw.weak.src }}</div></a>{% endif %}
+      {% if sw.weak %}<a class="bad" href="{{ sw.weak.href }}"><span class="tag">Schwäche</span><b>{{ sw.weak.title }}</b><p>{{ sw.weak.text }}</p><div class="src">{{ sw.weak.src }}</div></a>{% endif %}
     </div>
   </section>
   {% endif %}

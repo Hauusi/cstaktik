@@ -48,10 +48,10 @@ def test_map_brief():
            "deaths": [{"sid": ME, "place": "Apartments"}] * 3 + [{"sid": ME, "place": "Mid"}] * 2} for i in range(3)]
     b = coach_story.map_brief(ms, ME, "de_mirage", {"text": "Wenn A, dann B."}, {"text": "Wenn wir C, dann D."}, "Cue")
     assert b[0] == "Mirage. Deine letzten 3 Matches hier: 2 gewonnen, 1 verloren."
-    assert "Als T gewinnt ihr hier 30 % der Runden, als CT 100 %. Die T-Seite ist eure Baustelle" in b[1]
+    assert "Als T gewinnt ihr hier 30 % der Runden, als CT 100 %. Die T-Seite ist eure Schwäche" in b[1]
     assert b[2] == "Dein häufigster Fehler hier: „Nicht ohne Trade-Partner peeken“, 6 Mal in 3 Matches."
     assert b[3].startswith("Am häufigsten stirbst du in") and "(9 von 15 Toden)" in b[3]
-    assert b[4:] == ["Deine Abmachung gilt auch hier: „Wenn A, dann B.“", "Und zu zweit: „Wenn wir C, dann D.“",
+    assert b[4:] == ["Dein Plan gilt auch hier: „Wenn A, dann B.“", "Und zu zweit: „Wenn wir C, dann D.“",
                      "Dein Schlüsselwort: „Cue“. Viel Erfolg."]
     assert coach_story.map_brief([], ME, "de_inferno")[0].startswith("Auf Inferno hast du noch kein Match")
 

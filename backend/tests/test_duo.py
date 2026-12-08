@@ -63,7 +63,7 @@ def test_shared_plan_recommend_and_check():
     assert duo.get_plan(BRO, ME) == p and p["text"].startswith("Wenn wir auf T")  # gilt für beide
     hist = [_h(0, tog=(5, 3), apart=(15, 5)), _h(1, tog=(5, 3), apart=(15, 5)), _h(2, tog=(15, 9), apart=(5, 2))]
     c = duo.plan_check(hist, ME, BRO, p)
-    assert c.startswith("Seit eurer Abmachung (1 Match): zusammen in 75 % der Runden, davor 25 %.")
+    assert c.startswith("Seit eurem gemeinsamen Plan (1 Match): zusammen in 75 % der Runden, davor 25 %.")
     assert "Trades je Match: 3,0 statt 3,0." in c
 
 
@@ -80,4 +80,4 @@ def test_warmup_duo_box_and_endpoint():
     assert c.post("/duo/plan", json={"key": "call"}, headers=O).json()["ok"]
     assert c.post("/duo/plan", json={"key": "xx"}, headers=O).status_code == 400
     w = c.get("/warmup").text
-    assert "„Wenn einer von uns stirbt" in w and "Abmachung ändern" in w
+    assert "„Wenn einer von uns stirbt" in w and "Plan ändern" in w

@@ -94,7 +94,7 @@
 {% endif %}
 <details class="more-map"{% if not kabine %} open{% endif %}><summary class="cond">Mehr zu {{ b.label }}</summary>
 {% if map_lessons %}
-<h2>Eure Baustellen auf {{ b.label }}</h2>
+<h2>Eure Schwächen auf {{ b.label }}</h2>
 {% for l in map_lessons %}<div class="note"><b>{{ l.name }}: {{ l.title }}</b> <span class="empty num">· {{ l.rate }} pro 10 Runden, {{ l.count }}x in {{ l.rounds }} Runden</span>
   <div class="tp">{{ l.drill }}</div></div>{% endfor %}
 {% endif %}

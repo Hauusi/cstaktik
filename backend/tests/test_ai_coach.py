@@ -176,7 +176,7 @@ def test_coach_page_own_player_only(monkeypatch):
     assert DEBRIEF["headline"] in page and "Runde 1." in page and "Erfunden" not in page
     assert "Dein Thema heute: Erst Utility, dann Duell" in page and "Ohne Flash nach A." in page
     assert 'href="/reports/m1.html#s3-400"' in page  # Szene im 2D-Replay
-    assert "Unsere Abmachung" in page and DEBRIEF["agreement"]["text"] in page
+    assert "Unser Plan fürs nächste Match" in page and DEBRIEF["agreement"]["text"] in page
     assert "Dein Coach fragt · Runde 3" in page and 'data-answer="1"' in page
     # Startseite: Eröffnungssatz in der Session-Karte, die Kachel "Gespräch" wartet auf die Antwort
     home = a.get("/").text

@@ -155,7 +155,7 @@ def plan_check(hist: list[dict], sid: str, mate: str, plan: dict | None) -> str 
         return sum(sum((h["duo"].get("trades_by") or {}).values()) for h in hs) / len(hs)
 
     s_after, s_before = share(after), share(before)
-    out = f"Seit eurer Abmachung ({len(after)} {'Match' if len(after) == 1 else 'Matches'}): "
+    out = f"Seit eurem gemeinsamen Plan ({len(after)} {'Match' if len(after) == 1 else 'Matches'}): "
     out += f"zusammen in {s_after} % der Runden, davor {s_before} %. " if s_after is not None and s_before is not None else ""
     de = lambda x: f"{x:.1f}".replace(".", ",")  # noqa: E731
     out += f"Gegenseitige Trades je Match: {de(trades(after))} statt {de(trades(before))}."
