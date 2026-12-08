@@ -4,22 +4,22 @@
 <style>
 .back { font-size: 13px; color: var(--muted); }
 .say { display: flex; gap: 12px; margin-top: 14px; }
-.say .av { flex: none; width: 42px; height: 42px; background: var(--orange); color: #111; font: 800 22px/42px var(--cond);
+.say .av { flex: none; width: 42px; height: 42px; background: var(--orange); color: var(--accent-ink); font: 800 22px/42px var(--cond);
   text-align: center; clip-path: polygon(0 0,100% 0,100% 75%,75% 100%,0 100%); }
 .say p { margin: 0 0 8px; font-size: 16px; line-height: 1.5; }
 .rp { margin-top: 14px; padding: 14px; background: var(--surface); border: 1px solid var(--line); }
-.rp .who { font-family: var(--cond); font-weight: 800; font-size: 22px; text-transform: uppercase; }
+.rp .who { font-family: var(--cond); font-weight: 750; font-size: 22px; }
 .rl { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); }
 .rl b { display: block; font-size: 15.5px; } .rl span { font-size: 13px; color: var(--muted); }
-.rl .tr { font-family: var(--cond); font-weight: 800; text-transform: uppercase; }
-.tr.besser { color: #46a758; } .tr.schlechter { color: #e5484d; } .tr.gleich { color: #ff9f1c; }
-.kv i.up { color: #46a758; } .kv i.down { color: #e5484d; }
+.rl .tr { font-family: var(--cond); font-weight: 700; text-transform: uppercase; }
+.tr.besser { color: var(--win); } .tr.schlechter { color: var(--loss); } .tr.gleich { color: var(--orange); }
+.kv i.up { color: var(--win); } .kv i.down { color: var(--loss); }
 .kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
 .kv div { padding: 8px; background: var(--surface-2); }
 .kv span { display: block; font-family: var(--cond); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .kv b { font-family: var(--cond); font-size: 22px; } .kv i { font-style: normal; font-size: 12px; color: var(--muted); display: block; }
 .ck { display: inline-block; width: 26px; height: 26px; line-height: 24px; text-align: center; border: 1px solid; margin: 6px 4px 0 0; font-weight: 800; }
-.ck.ok { color: #46a758; } .ck.no { color: #e5484d; }
+.ck.ok { color: var(--win); } .ck.no { color: var(--loss); }
 </style>
 {% endblock %}
 {% block hero %}

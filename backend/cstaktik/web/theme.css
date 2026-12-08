@@ -1,0 +1,157 @@
+/* ==== Design-System 2.0 (alle Web-Seiten über base.html) ====
+   Eine Quelle für Farben, Schrift, Abstände und Bausteine. Ersetzt im Web die Schichten hud.css + modern.css
+   (der Report nutzt sie weiter). Orange nur für das Wichtigste (Hauptknopf, aktiver Reiter, Hervorhebung). */
+:root {
+  /* Flächen: neutrales Anthrazit, drei Ebenen */
+  --bg: #0a0b0d; --bg-side: #0d0f12; --surface: #121418; --surface-2: #191c21; --surface-3: #21252b;
+  --line: rgba(255,255,255,.07); --line-2: rgba(255,255,255,.12);
+  /* Schrift */
+  --text: #f1f2f4; --text-2: #c9cdd4; --muted: #9ba2ae; --faint: #7a828e;
+  /* Akzente und Bedeutung */
+  --orange: #ff8f1f; --accent: #ff8f1f; --accent-ink: #1b0f02; --accent-soft: rgba(255,143,31,.12);
+  --accent-line: rgba(255,143,31,.42); --accent-2: #5b9dff; --pro: #8fb4ff;
+  --win: #2fbf71; --win-soft: rgba(47,191,113,.12); --loss: #f2555a; --loss-soft: rgba(242,85,90,.12);
+  --warn: #f5a524; --ct: #5b9dff; --t: #f0a03a; --hoch: #f2555a; --mittel: #f5a524; --niedrig: #7d8899;
+  /* Schrift-Familien: Inter für alles; --cond bleibt als Name für alte Regeln, zeigt jetzt auch auf Inter */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --cond: var(--font);
+  /* Formen und Tiefe */
+  --rad: 16px; --rad-s: 12px; --rad-xs: 8px; --r: 12px;
+  --shadow: 0 1px 0 rgba(255,255,255,.035) inset, 0 12px 32px -18px rgba(0,0,0,.75);
+  --shadow-lift: 0 1px 0 rgba(255,255,255,.05) inset, 0 18px 40px -20px rgba(0,0,0,.9);
+  --glass: rgba(16,18,22,.78);
+  --side: 248px;
+}
+
+/* ---- Grundlagen ---- */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 15px/1.5 var(--font); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility; }
+a { color: inherit; text-decoration: none; }
+.num, b, strong { font-variant-numeric: tabular-nums; }
+::selection { background: rgba(255,143,31,.35); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+main, .hero-in { max-width: 600px; margin: 0 auto; }
+main { padding: 0 16px 56px; animation: rise .3s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { main { animation: none; } * { transition: none !important; } }
+
+/* ---- Typografie: ruhig, Satzschreibung, klare Hierarchie ---- */
+h1 { font-weight: 750; letter-spacing: -.025em; text-transform: none; }
+h2 { display: flex; align-items: center; gap: 10px; margin: 34px 0 12px; font-family: var(--font); font-size: 15px;
+  font-weight: 650; letter-spacing: -.01em; text-transform: none; color: var(--text); }
+h2::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-2), transparent); }
+h3 { font-weight: 650; letter-spacing: -.01em; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+
+/* ---- Kopf der Seite ---- */
+.hero { padding: 18px 16px 22px; background: none; border: 0; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 15px; letter-spacing: -.01em;
+  text-transform: none; font-family: var(--font); }
+.logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: linear-gradient(140deg, #ffb04a, #ff7a00); box-shadow: 0 6px 18px -6px rgba(255,122,0,.65); }
+.logo svg { width: 17px; height: 17px; stroke: #1b0f02; }
+.hero h1 { margin: 22px 0 6px; font-size: 30px; line-height: 1.12; }
+.hero p { margin: 0; color: var(--muted); font-size: 15px; max-width: 62ch; }
+.hset { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--muted);
+  border: 1px solid var(--line); background: var(--surface); flex: none; transition: color .15s, border-color .15s; }
+.hset svg { width: 19px; height: 19px; }
+.hset:hover, .hset.on { color: var(--text); border-color: var(--line-2); }
+
+/* ---- Flächen ---- */
+.card, .step, .task, .spot, .tool, .item, .angles, article.play, .duelcmp, .goalcard, .lastm, .dstep {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--rad); box-shadow: var(--shadow); }
+.card { padding: 18px; }
+a.item, a.card, a.lastm, a.tool, .mapbtn { transition: transform .15s ease, border-color .15s ease, background .15s ease; }
+@media (hover: hover) {
+  a.item:hover, a.card:hover, a.lastm:hover, a.tool:hover, .mapbtn:hover { border-color: var(--line-2); background: var(--surface-2); }
+}
+a.item:active, a.card:active, .mapbtn:active, .btn:active, .btn2:active, .tlink:active { transform: scale(.985); }
+.err { margin-top: 12px; padding: 12px 14px; border-radius: var(--rad-s); background: var(--loss-soft);
+  border: 1px solid rgba(242,85,90,.35); color: #ffd0d3; }
+
+/* ---- Knöpfe ---- */
+.btn, .tour, .tlink { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+  min-height: 50px; padding: 0 18px; border: 0; border-radius: 14px; cursor: pointer;
+  font: 650 15.5px/1.2 var(--font); letter-spacing: -.005em; text-transform: none;
+  color: var(--accent-ink); background: linear-gradient(180deg, #ffa13d, #ff8410);
+  box-shadow: 0 1px 0 rgba(255,255,255,.35) inset, 0 10px 24px -12px rgba(255,132,16,.8); }
+.btn:hover, .tour:hover, .tlink:hover { filter: brightness(1.05); }
+.btn:disabled { background: var(--surface-2); color: var(--faint); box-shadow: none; cursor: default; }
+.tour small, .btn small { color: var(--accent-ink); opacity: .7; }
+.btn2 { margin-top: 10px; width: 100%; min-height: 44px; border-radius: 12px; cursor: pointer;
+  font: 650 15px/1.2 var(--font); letter-spacing: 0; text-transform: none;
+  color: var(--win); background: var(--win-soft); border: 1px solid rgba(47,191,113,.45); }
+.tlink { margin-top: 12px; }
+
+/* ---- Fortschrittsbalken ---- */
+.bar { position: relative; height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.bar > i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: var(--accent);
+  transition: width .4s ease; }
+.bar.indet > i { width: 35% !important; animation: indet 1.3s ease-in-out infinite; }
+@keyframes indet { from { left: -35%; } to { left: 100%; } }
+.stats { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.stats b { color: var(--text); font-weight: 650; }
+
+/* ---- Reiter, Filter, Chips: Segment-Pillen ---- */
+.ptabs, .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.ptabs a, .filters a { padding: 7px 13px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+  font: 600 13px/1.2 var(--font); letter-spacing: 0; text-transform: none; color: var(--text-2); }
+.ptabs a.on, .filters a.on { background: var(--text); border-color: var(--text); color: #0b0c0e; }
+.mapbtn { padding: 10px 14px; border-radius: var(--rad-s); background: var(--surface); border: 1px solid var(--line);
+  font: 650 14px/1.2 var(--font); letter-spacing: 0; text-transform: none; }
+
+/* ---- Kennzahlen ---- */
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: none; border: 0; }
+.kpis > div { background: var(--surface); border: 1px solid var(--line); border-radius: var(--rad-s); padding: 12px 14px; }
+.kpis b { display: block; font: 750 24px/1.1 var(--font); letter-spacing: -.02em; }
+.kpis span { font: 600 11.5px/1.3 var(--font); letter-spacing: .02em; text-transform: none; color: var(--muted); }
+
+/* ---- Desktop: Seitenleiste (nav.html) + breiter Inhalt ---- */
+@media (min-width: 960px) {
+  body { padding-left: var(--side); }
+  body.wide main, body.wide .hero-in { max-width: 1120px; }
+  main, .hero-in { max-width: 760px; }
+  main { padding: 0 40px 72px; }
+  .hero { padding: 34px 0 26px; }
+  .hero-in { padding: 0 40px; }
+  .hero .brand { display: none; }
+  .hero h1 { margin-top: 6px; font-size: 36px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 32px; align-items: start; }
+}
+
+/* ---- Bausteine aus älteren Seiten: einheitliche Ecken und Flächen ---- */
+.lesson, .cause, .cost, .sbtn, .scene, .rchip, .kpi, .pcard, .gcheck, .good, .qopt, .nextbox, .lnext, .lage, .vorbild,
+.cbtn, .gpill, .gchip, .chip, .quiz, .coach, .replay, .stage, .drop, .field, details.more summary, .tabs button,
+.matches a, .note, .goal, .track, .heat, .scenes button, .badge, .res, .lnum, .av, .hw, .memo, .spot, .lastm, .tool,
+.chk, .aufs .auf, .angles, .seenline, .atop > div, .dread, .prol, .cmd code, .cmd button, article.play, .pchip, .kab {
+  border-radius: var(--rad-s); }
+.cbtn.play { border-radius: 50%; }
+.coach, .replay, .quiz, .kab { border-radius: var(--rad); }
+.fill, .cbar .cb-t, .cbar .cb-m, .seen .sn-t { border-radius: 999px; }
+.seen .sn-t { overflow: hidden; }
+.cbar .cb-t { height: 8px; background: var(--surface-3); }
+.cbar .cb-m { background: #5f6673; } .cbar .cb-m.ok { background: var(--win); } .cbar .cb-m.no { background: var(--loss); }
+.cbar .cb-p, .seen .sn-t .cb-p { background: var(--pro); box-shadow: 0 0 0 2px var(--bg); border-radius: 2px; }
+.cbar .cb-l, .seen .cb-l { color: var(--pro); }
+.dread { background: var(--accent-soft); border-left: 3px solid var(--accent); }
+.drop { background: var(--accent-soft); border: 1.5px dashed var(--accent-line); }
+.step.now { border-color: var(--accent-line); box-shadow: var(--shadow), 0 0 0 1px rgba(255,143,31,.12); }
+.step .sn { border-radius: 10px; }
+.bst .brow b, .goal b, .note b { font: 700 18px/1.25 var(--font); letter-spacing: -.01em; text-transform: none; }
+.atitle { font-size: 28px; letter-spacing: -.02em; }
+.mantra { font-style: italic; letter-spacing: 0; text-transform: none; }
+.achart rect { rx: 4px; } .achart rect.na { fill: #5f6673; }
+.kmantra { font-style: italic; } .kmap { border-radius: var(--rad); overflow: hidden; }
+@media (min-width: 960px) { .hero .topbar { display: none; } }
+
+/* ---- Map-Farben: jede Map erkennbar (Kachel mit Kürzel) ---- */
+.mapc { --mc: 255,143,31; }
+.mapc, .item .map.mapc { width: 42px; height: 42px; border-radius: 12px; flex: none; display: grid; place-items: center;
+  font: 750 13px/1 var(--font); letter-spacing: .02em; color: rgb(var(--mc));
+  background: linear-gradient(145deg, rgba(var(--mc),.26), rgba(var(--mc),.08)); box-shadow: inset 0 0 0 1px rgba(var(--mc),.25); }
+.mapc-mirage { --mc: 240,170,80; } .mapc-inferno { --mc: 235,105,80; } .mapc-dust2, .mapc-dust_2 { --mc: 222,190,120; }
+.mapc-nuke { --mc: 80,200,190; } .mapc-ancient { --mc: 110,200,120; } .mapc-anubis { --mc: 100,160,255; }
+.mapc-train { --mc: 170,180,195; } .mapc-vertigo { --mc: 175,140,255; } .mapc-overpass { --mc: 160,200,90; }

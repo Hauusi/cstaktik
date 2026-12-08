@@ -1,4 +1,5 @@
-"""Schriften für das HUD-Design (Barlow, Barlow Condensed; SIL Open Font License).
+"""Schriften (Inter als Hauptschrift seit dem Design-System 2.0, Barlow / Barlow Condensed für den Report; alle SIL
+Open Font License).
 
 Werden einmal von Google Fonts in data/fonts geladen und dann als data-URI in Report und Seiten
 eingebettet. So bleibt der Report eine einzelne Datei, die auch ohne Internet funktioniert.
@@ -14,10 +15,12 @@ from pathlib import Path
 
 FONTS_DIR = Path(__file__).resolve().parent.parent / "data" / "fonts"
 CSS_URL = ("https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800"
-           "&family=Barlow:wght@400;600;700&display=swap")
+           "&family=Barlow:wght@400;600;700&family=Inter:wght@400..800&display=swap")
 # Ein moderner User-Agent, damit Google woff2 liefert
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-WANTED = [("Barlow Condensed", w) for w in (600, 700, 800)] + [("Barlow", w) for w in (400, 600, 700)]
+WANTED = [("Barlow Condensed", w) for w in (600, 700, 800)] + [("Barlow", w) for w in (400, 600, 700)] + [("Inter", 400)]
+# variable Schrift: eine Datei für alle Stärken (Google liefert "font-weight: 400 800")
+WEIGHT_RANGE = {"Inter": "400 800"}
 
 
 def _get(url: str, timeout: float) -> bytes:
@@ -80,6 +83,7 @@ def _font_css(fonts_dir: Path) -> str:
         f = _file(family, weight, fonts_dir)
         if f.exists():
             b64 = base64.b64encode(f.read_bytes()).decode()
-            out.append(f"@font-face{{font-family:'{family}';font-style:normal;font-weight:{weight};font-display:swap;"
+            out.append(f"@font-face{{font-family:'{family}';font-style:normal;"
+                       f"font-weight:{WEIGHT_RANGE.get(family, weight)};font-display:swap;"
                        f"src:url(data:font/woff2;base64,{b64}) format('woff2')}}")
     return "\n".join(out)

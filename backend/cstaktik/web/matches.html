@@ -6,12 +6,18 @@
 {% endblock %}
 {% block head %}
 <style>
-.newb { background: var(--accent); color: #111; border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 800; letter-spacing: .08em; margin-right: 4px; }
-.mrow2.w { box-shadow: inset 3px 0 0 #3fbf7f; } .mrow2.l { box-shadow: inset 3px 0 0 #f0566a; }
-.mrow2 .score { display: grid; justify-items: end; gap: 4px; font-size: 18px; }
-.mrow2 .rb { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 3px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
-.mrow2 .rb.w { background: rgba(63,191,127,.15); color: #6fe0a6; } .mrow2 .rb.l { background: rgba(240,86,106,.15); color: #ff9aa8; }
-.mimp { display: block; margin-top: 3px; color: var(--muted); } .mimp span { font-weight: 700; } .mimp .p { color: #6fe0a6; } .mimp .n { color: #ff9aa8; }
+.newb { background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 800; letter-spacing: .08em; margin-right: 4px; }
+.mday { margin: 14px 2px 2px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.mday:first-child { margin-top: 0; }
+.mrow2 { padding: 12px 14px 12px 12px; }
+.mrow2.w { box-shadow: var(--shadow), inset 3px 0 0 var(--win); } .mrow2.l { box-shadow: var(--shadow), inset 3px 0 0 var(--loss); }
+.mrow2 .meta b { font-size: 15.5px; font-weight: 650; }
+.mrow2 .score { display: grid; justify-items: end; gap: 5px; }
+.mrow2 .score b { font-size: 20px; font-weight: 750; letter-spacing: -.02em; }
+.mrow2.w .score b { color: var(--win); } .mrow2.l .score b { color: var(--loss); }
+.mrow2 .rb { font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 999px; background: var(--surface-3); color: var(--muted); }
+.mrow2 .rb.w { background: var(--win-soft); color: var(--win); } .mrow2 .rb.l { background: var(--loss-soft); color: var(--loss); }
+.mimp { display: block; margin-top: 3px; color: var(--muted); } .mimp span { font-weight: 650; } .mimp .p { color: var(--win); } .mimp .n { color: var(--loss); }
 </style>
 {% endblock %}
 {% block content %}
@@ -25,8 +31,9 @@
 {% if reports %}
 <div class="list">
   {% for r in reports %}
+  {% set day = (r.date or '')[:10] %}{% if loop.first or day != (reports[loop.index0 - 1].date or '')[:10] %}<div class="mday">{{ day or 'Ohne Datum' }}</div>{% endif %}
   <a class="item mrow2 {{ r.res or '' }}" href="{{ '/m/' if r.sort else '/reports/' }}{{ r.file }}">
-    <div class="map">{{ r.map[:2] if r.map else "?" }}</div>
+    <div class="map mapc mapc-{{ (r.map or '')|lower|replace(' ', '') }}">{{ r.map[:2] if r.map else "?" }}</div>
     <div class="meta"><b>{{ r.map or r.name }}</b>
       <span class="muted small">{% if r.new %}<span class="newb">Neu</span> {% endif %}{{ r.date }}{% if r.topic %} · Thema: {{ r.topic }}{% endif %}</span>
       {% if r.imp %}<span class="small mimp">{% for i in r.imp %}{{ i.name }}: Impact <span class="{{ 'p' if i.pos else 'n' }}">{{ i.v }} Runden</span>{% if i.rank %} · Platz {{ i.rank }}{% if i.of %} von {{ i.of }}{% endif %}{% endif %}{{ " · " if not loop.last }}{% endfor %}</span>{% endif %}</div>

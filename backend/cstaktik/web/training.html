@@ -18,12 +18,12 @@
 .task { grid-template-columns: 44px minmax(0, 1fr); } .task .tl > div { min-width: 0; }
 .task form { grid-row: 1 / span 20; } .task > :not(form) { grid-column: 2; min-width: 0; }
 .task .go { display: inline-flex; align-items: center; min-height: 40px; }
-.task .fault { font-size: 13.5px; margin-top: 4px; color: #d7dce5; }
+.task .fault { font-size: 13.5px; margin-top: 4px; color: var(--text-2); }
 .task .ig { font-size: 13.5px; margin-top: 4px; }
 .task .tl { margin-top: 8px; display: grid; gap: 8px; }
 .task .tl .lh { font-size: 13.5px; } .task .tl .lh a { color: var(--orange); }
 .task .tl .cmd { margin-top: 4px; }
-.fdef { font-size: 13.5px; color: #d7dce5; margin-top: 6px; }
+.fdef { font-size: 13.5px; color: var(--text-2); margin-top: 6px; }
 .hubm .hb a { min-height: 44px; }
 </style>{% endblock %}
 {% block content %}

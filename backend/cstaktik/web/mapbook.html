@@ -4,24 +4,24 @@
 <style>
 .spot { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line); scroll-margin-top: 16px; }
 .spot + .spot { margin-top: 10px; }
-.spot.problem { border-left-color: #e5484d; } .spot.stark { border-left-color: #46a758; } .spot.okay { border-left-color: #ff9f1c; }
+.spot.problem { border-left-color: var(--loss); } .spot.stark { border-left-color: var(--win); } .spot.okay { border-left-color: var(--orange); }
 .spot .hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.spot .pl { font-family: var(--cond); font-weight: 800; font-size: 22px; text-transform: uppercase; line-height: 1.1; }
+.spot .pl { font-family: var(--cond); font-weight: 750; font-size: 22px; line-height: 1.1; }
 .spot .kpis { margin-top: 10px; grid-template-columns: repeat(4, 1fr); }
 .spot .kpis b { font-size: 20px; }
 @media (max-width: 420px) { .spot .kpis { grid-template-columns: repeat(2, 1fr); } }
 .why { margin: 10px 0 0; padding-left: 18px; font-size: 14.5px; }
-.prol { margin-top: 10px; padding: 10px 12px; border-left: 3px solid #9db4e0; background: rgba(157,180,224,.07); font-size: 14px; }
-.prol b.h { display: block; font-family: var(--cond); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: #9db4e0; }
+.prol { margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--pro); background: rgba(157,180,224,.07); font-size: 14px; }
+.prol b.h { display: block; font-family: var(--cond); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--pro); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chips a { padding: 5px 9px; border: 1px solid var(--line); font-size: 13px; font-weight: 650; }
-.chips a.W { border-color: #46a758; } .chips a.L { border-color: #e5484d; }
+.chips a.W { border-color: var(--win); } .chips a.L { border-color: var(--loss); }
 .sidebar { display: flex; gap: 6px; margin: 4px 0 4px; }
 .prot { width: 100%; border-collapse: collapse; font-size: 14px; }
-.prot td, .angles { margin-bottom: 10px; } .angles .ah { font-family: var(--cond); font-weight: 800; font-size: 19px; text-transform: uppercase; }
-.amap { display: block; width: 100%; height: auto; margin-top: 8px; background: #07090d; }
-.amap .sl { stroke: #e5484d; opacity: .55; } .amap .kp { fill: #e5484d; } .amap .dp { fill: #e9e6df; } .amap .dp.late { fill: #ff9f1c; }
-.seenline { margin-top: 10px; padding: 10px 12px; background: rgba(255,159,28,.08); border-left: 3px solid #ff9f1c; font-size: 14px; }
+.prot td, .angles { margin-bottom: 10px; } .angles .ah { font-family: var(--cond); font-weight: 750; font-size: 19px; }
+.amap { display: block; width: 100%; height: auto; margin-top: 8px; background: var(--bg); }
+.amap .sl { stroke: var(--loss); opacity: .55; } .amap .kp { fill: var(--loss); } .amap .dp { fill: var(--text); } .amap .dp.late { fill: var(--orange); }
+.seenline { margin-top: 10px; padding: 10px 12px; background: rgba(255,159,28,.08); border-left: 3px solid var(--orange); font-size: 14px; }
 .atop { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 10px; }
 .atop > div { padding: 8px 10px; background: var(--surface-2); display: flex; justify-content: space-between; gap: 8px; }
 .prot th { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -31,7 +31,7 @@ details.how > summary { min-height: 40px; display: flex; align-items: center; }
 .sidebar .mapbtn { min-height: 40px; display: inline-flex; align-items: center; }
 .rare { margin-top: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; }
 .rare b.h { display: block; font-size: 12.5px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
-.prot th { font-family: var(--cond); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.prot th { font-family: var(--cond); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 </style>
 {% endblock %}
 {% block hero %}

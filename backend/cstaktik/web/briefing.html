@@ -12,11 +12,11 @@
 .goal .tp { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
 .empty { color: var(--muted); }
 .kab { padding: 14px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid; margin-top: 10px; }
-.kwho { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
-.ktitle { font-family: var(--cond); font-weight: 800; font-size: 26px; line-height: 1.05; text-transform: uppercase; margin-top: 2px; }
-.kmantra { font-family: var(--cond); font-weight: 800; font-size: 19px; color: var(--orange); text-transform: uppercase; margin-top: 4px; }
+.kwho { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.ktitle { font-family: var(--cond); font-weight: 750; font-size: 26px; line-height: 1.05; margin-top: 2px; }
+.kmantra { font-family: var(--cond); font-weight: 750; font-size: 19px; color: var(--orange); margin-top: 4px; }
 .kline { font-size: 14.5px; margin-top: 8px; }
-.kmap { position: relative; margin-top: 12px; aspect-ratio: 1; background: #07090d; border: 1px solid var(--line); }
+.kmap { position: relative; margin-top: 12px; aspect-ratio: 1; background: var(--bg); border: 1px solid var(--line); }
 .kmap img, .kmap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .kmap img { opacity: .85; }
 .mplan { display: grid; gap: 4px; padding: 10px 14px; }
@@ -27,10 +27,10 @@
 .mk.t { background: rgba(222,155,53,.2); color: #de9b35 !important; } .mk.ct { background: rgba(93,121,174,.25); color: #8fb4ff !important; }
 .mk.no { background: rgba(255,90,110,.15); color: var(--loss) !important; }
 .csay { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; margin-top: 14px; }
-.csay .av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--orange); color: #111; font-family: var(--cond); font-weight: 800; font-size: 17px; }
+.csay .av { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--orange); color: var(--accent-ink); font-family: var(--cond); font-weight: 800; font-size: 17px; }
 .csay .bub { padding: 14px 16px; border-radius: 4px 16px 16px 16px; background: var(--surface); border: 1px solid rgba(255,159,28,.4); font-size: 16px; line-height: 1.55; }
 .csay .bub p { margin: 0; } .csay .bub p + p { margin-top: 8px; }
-.csay .who { font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.csay .who { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
 </style>
 {% endblock %}
 {% block hero %}

@@ -10,26 +10,26 @@
 .lrow .t { font-weight: 700; } .lrow .s { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
 .lrow svg { width: 110px; height: 34px; }
 .lrow polyline { fill: none; stroke: var(--muted); stroke-width: 1.6; } .lrow circle { fill: var(--text); }
-.lrow.besser polyline { stroke: #46a758; } .lrow.schlechter polyline { stroke: #e5484d; }
-.tr { font-family: var(--cond); font-weight: 800; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
-.tr.besser { color: #46a758; } .tr.schlechter { color: #e5484d; } .tr.gleich, .tr.wenig { color: var(--muted); }
+.lrow.besser polyline { stroke: var(--win); } .lrow.schlechter polyline { stroke: var(--loss); }
+.tr { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+.tr.besser { color: var(--win); } .tr.schlechter { color: var(--loss); } .tr.gleich, .tr.wenig { color: var(--muted); }
 .mrow { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .mrow:last-child { border-bottom: 0; }
 .imp .imtop { display: grid; grid-template-columns: auto 1fr 110px; gap: 12px; align-items: center; }
 .imp .lg { font-size: 30px; font-weight: 800; }
 .imp svg { width: 110px; height: 34px; } .imp svg line { stroke: var(--line); stroke-dasharray: 2 3; }
-.imp svg polyline { fill: none; stroke: var(--muted); stroke-width: 1.6; } .imp svg circle { fill: #46a758; } .imp svg circle.neg { fill: #e5484d; }
+.imp svg polyline { fill: none; stroke: var(--muted); stroke-width: 1.6; } .imp svg circle { fill: var(--win); } .imp svg circle.neg { fill: var(--loss); }
 .jump { display: flex; gap: 6px; overflow-x: auto; margin-top: 14px; padding-bottom: 2px; scrollbar-width: none; }
 .jump a { flex: none; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--muted); }
 .jump a:hover { color: var(--text); }
 h2[id] { scroll-margin-top: 70px; }
 .sumbox { margin-top: 18px; padding: 16px; border-radius: 18px; border: 1px solid rgba(255,159,28,.35);
   background: linear-gradient(135deg, rgba(255,159,28,.12), rgba(255,159,28,.02) 60%), var(--surface); }
-.sumbox .kick { font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); margin-bottom: 6px; }
+.sumbox .kick { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--orange); margin-bottom: 6px; }
 .sumrow { display: grid; grid-template-columns: 86px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14.5px; line-height: 1.4; }
 .sumrow:first-of-type { border-top: 0; }
-.sumrow > span { font-size: 11.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
-.sumrow.bad > span { color: #ff9aa8; } .sumrow.good > span { color: #6fe0a6; }
+.sumrow > span { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+.sumrow.bad > span { color: var(--loss); } .sumrow.good > span { color: var(--win); }
 @media (min-width: 960px) { .sumbox { max-width: 860px; } }
 .dread { margin: 4px 0 10px; padding: 10px 12px; border-left: 3px solid var(--orange); background: rgba(255,159,28,.07); font-size: 14.5px; }
 </style>

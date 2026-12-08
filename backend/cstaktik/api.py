@@ -850,7 +850,22 @@ def index(p: str = "") -> str:
         _dp = _duo.get_plan(sid, _mate) if _mate else None
         if coach["say"] and coach["say"]["mode"] == "prep" and _dp:
             coach["say"]["lines"].append(f"Und zu zweit mit {names.get(_mate, 'deinem Mitspieler')}: „{_dp['text'].rstrip('.')}.“")
+    form = None
+    if sid and hist:  # Form auf einen Blick (Rating, Verlauf, letzte Ergebnisse), gleiche Rechnung wie die Stats-Seite
+        from cstaktik import stats_view
+
+        try:
+            sv = stats_view.build(hist, sid, "10")
+            rt = next((t for t in sv["tiles"] if t["key"] == "rating"), None)
+            if sv["tot"] and rt:
+                form = {"rating": rt["value"], "cmp": rt["cmp"], "delta": rt["delta"], "spark": rt["spark"],
+                        "n": sv["sel_n"], "won": sv["won"], "lost": sv["lost"], "res": sv["form"],
+                        "adr": next((t["value"] for t in sv["tiles"] if t["key"] == "adr"), None),
+                        "kd": next((t["value"] for t in sv["tiles"] if t["key"] == "kd"), None)}
+        except Exception:  # noqa: BLE001 - die Startseite kommt immer, notfalls ohne Form
+            form = None
     return _env.get_template("index.html").render(coach=coach, tiles=_home_tiles(hist, sid, coach, kurs, tabs), day=day,
+        form=form, today=datetime.fromisoformat(pipeline.coaching_now()).date(),
         nav_active="coach", jobs=jobs, n_history=len(hist), news=news[:1], n_new=len(news),
         missing_players=missing if hist else 0, me_name=names.get(_me()) if _me() else None,
         need_link=_USER.get() is not None and not _me(), auto=auto and bool(hist), push_hint=push_hint,

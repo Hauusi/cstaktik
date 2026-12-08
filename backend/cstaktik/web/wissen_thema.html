@@ -6,16 +6,16 @@
 .back { display: inline-flex; align-items: center; min-height: 40px; margin-top: 14px; font-size: 14px; font-weight: 700; color: var(--orange); }
 .kern { margin-top: 14px; padding: 16px; border-radius: 18px; border: 1px solid rgba(255,159,28,.5);
   background: linear-gradient(135deg, rgba(255,159,28,.14), rgba(255,159,28,.02) 60%), var(--surface); font-size: 18px; font-weight: 700; line-height: 1.4; }
-.kern small { display: block; font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.kern small { display: block; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
 .sec { margin-top: 16px; } .sec h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; }
-.sec h2 span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--orange); color: #111; font-size: 14px; flex: none; }
+.sec h2 span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--orange); color: var(--accent-ink); font-size: 14px; flex: none; }
 .sec p { margin: 8px 0 0; font-size: 15.5px; line-height: 1.55; }
 .ex { margin: 0; padding: 0; list-style: none; counter-reset: s; }
 .ex li { position: relative; padding: 10px 0 10px 38px; border-top: 1px solid var(--line); font-size: 15.5px; line-height: 1.45; counter-increment: s; }
 .ex li::before { content: counter(s); position: absolute; left: 0; top: 10px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--orange); font-weight: 800; font-size: 13px; }
 .bad { margin: 0; padding-left: 20px; font-size: 15px; line-height: 1.5; } .bad li + li { margin-top: 4px; }
 .box2 { padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); }
-.box2 .k { font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.box2 .k { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .box2 ol { margin: 8px 0 0; padding-left: 20px; font-size: 15px; line-height: 1.5; } .box2 ol li + li { margin-top: 4px; }
 .box2 .done { margin-top: 8px; font-size: 14px; color: var(--muted); }
 .cue { font-family: var(--cond); font-size: 28px; font-weight: 800; color: var(--orange); }
@@ -23,14 +23,14 @@
 .links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 8px; font-size: 14px; font-weight: 700; }
 .links a { color: var(--orange); display: inline-flex; min-height: 40px; align-items: center; }
 .me { margin-top: 12px; padding: 14px 16px; border-radius: 18px; border: 1px solid var(--line); background: var(--surface); }
-.me .k { font-size: 12px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.me .k { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .me .mrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--line); margin-top: 8px; }
 .me .mrow + .mrow { margin-top: 0; } .me .mt { font-size: 14px; } .me .mv { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; }
 .me .md { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); } .me .md.up b { color: var(--win); } .me .md.down b { color: var(--loss); }
 .me .sc { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-size: 14px; line-height: 1.45; }
 .me .sc a { display: inline-flex; margin-top: 4px; color: var(--orange); font-weight: 700; font-size: 13.5px; }
-.me .st { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 3px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-.me .st.baustelle { color: #ff9aa8; border-color: rgba(240,86,106,.5); } .me .st.sitzt { color: #6fe0a6; border-color: rgba(63,191,127,.5); }
+.me .st { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.me .st.baustelle { color: var(--loss); border-color: rgba(240,86,106,.5); } .me .st.sitzt { color: var(--win); border-color: rgba(63,191,127,.5); }
 .nav2 { display: flex; justify-content: space-between; gap: 10px; margin-top: 22px; font-size: 14px; font-weight: 700; }
 .nav2 a { color: var(--orange); }
 </style>

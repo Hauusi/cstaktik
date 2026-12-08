@@ -1,25 +1,72 @@
-{# Globale Navigation: unten am Handy, oben am PC. Vier Tabs (Coach, Matches, Stats, Fortschritt), nav_active = coach|matches|progress. Einstellungen als Symbol oben rechts im Kopf (base.html). #}
+{# Globale Navigation (Design-System 2.0). Handy: schwebende Tab-Leiste unten (Coach, Matches, Stats, Fortschritt).
+   PC (ab 960 px): feste Seitenleiste links mit Marke, den vier Bereichen, Werkzeugen und Einstellungen.
+   nav_active = coach|training|matches|stats|progress|settings. Eigene Stile mit Ersatzwerten, damit die Leiste auch im
+   Report (ohne theme.css) gleich aussieht. #}
 <style>
-.gnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; display: grid; grid-template-columns: repeat(4, 1fr);
-  background: #0c0d0f; border-top: 1px solid #262a30; padding-bottom: env(safe-area-inset-bottom); }
-.gnav a { display: grid; justify-items: center; gap: 3px; padding: 8px 2px 7px; color: #8a8f98; text-decoration: none;
-  font: 600 11px/1 'Barlow Condensed', system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; border-top: 2px solid transparent; }
-.gnav a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.gnav a.on { color: #e9e6df; border-top-color: #ff9f1c; }
-.gnav a.on svg { stroke: #ff9f1c; }
-body { padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
+.gnav { --n-bg: rgba(16,18,22,.82); --n-line: rgba(255,255,255,.08); --n-text: #f1f2f4; --n-muted: #9ba2ae; --n-acc: #ff8f1f;
+  position: fixed; z-index: 60; font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.gnav a { text-decoration: none; }
+.gnav svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.gnav .g-side, .gnav .g-foot { display: none; }
+/* Handy: schwebende Leiste */
+.gnav .g-main { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 6px; }
+.gnav { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); border-radius: 22px;
+  background: var(--n-bg); border: 1px solid var(--n-line); box-shadow: 0 18px 40px -14px rgba(0,0,0,.85);
+  backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5); }
+.gnav .g-main a { display: grid; justify-items: center; gap: 4px; padding: 8px 2px 7px; border-radius: 16px; color: var(--n-muted);
+  font-size: 11px; font-weight: 600; letter-spacing: .01em; transition: color .15s, background .15s; }
+.gnav .g-main a svg { width: 22px; height: 22px; }
+.gnav .g-main a.on { color: var(--n-text); background: rgba(255,255,255,.07); }
+.gnav .g-main a.on svg { stroke: var(--n-acc); }
+body { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
 @media (min-width: 960px) {
-  .gnav { position: static; display: flex; justify-content: center; gap: 4px; border-top: 0; border-bottom: 1px solid #262a30; padding: 0 16px; }
-  .gnav a { display: flex; gap: 8px; padding: 14px 18px 12px; font-size: 15px; border-top: 0; border-bottom: 2px solid transparent; }
-  .gnav a svg { width: 18px; height: 18px; }
-  .gnav a.on { border-bottom-color: #ff9f1c; }
-  .gnav a:hover { color: #e9e6df; }
-  body { padding-bottom: 0; }
+  body { padding-bottom: 0; padding-left: 248px; }
+  .gnav { left: 0; top: 0; bottom: 0; right: auto; width: 248px; border-radius: 0; border-width: 0 1px 0 0;
+    background: #0d0f12; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+    display: flex; flex-direction: column; padding: 22px 14px 18px; overflow-y: auto; }
+  .gnav .g-brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 22px; color: var(--n-text);
+    font-weight: 750; font-size: 16px; letter-spacing: -.01em; }
+  .gnav .g-brand i { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+    background: linear-gradient(140deg, #ffb04a, #ff7a00); box-shadow: 0 6px 18px -6px rgba(255,122,0,.65); }
+  .gnav .g-brand svg { width: 17px; height: 17px; stroke: #1b0f02; stroke-width: 2.2; }
+  .gnav .g-main, .gnav .g-side { display: grid; gap: 2px; padding: 0; grid-template-columns: none; }
+  .gnav .g-lab { padding: 18px 12px 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; color: #6f7783; }
+  .gnav .g-main a, .gnav .g-side a, .gnav .g-foot a { display: flex; align-items: center; gap: 12px; padding: 9px 12px;
+    border-radius: 10px; color: var(--n-muted); font-size: 14.5px; font-weight: 550; letter-spacing: -.005em; }
+  .gnav .g-main a svg, .gnav .g-side a svg, .gnav .g-foot a svg { width: 19px; height: 19px; }
+  .gnav .g-main a:hover, .gnav .g-side a:hover, .gnav .g-foot a:hover { color: var(--n-text); background: rgba(255,255,255,.04); }
+  .gnav .g-main a.on, .gnav .g-side a.on, .gnav .g-foot a.on { color: var(--n-text); background: rgba(255,143,31,.1);
+    box-shadow: inset 2px 0 0 var(--n-acc); }
+  .gnav a.on svg { stroke: var(--n-acc); }
+  .gnav .g-foot { display: block; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--n-line); }
 }
 </style>
 <nav class="gnav" aria-label="Navigation">
-  <a href="/" class="{{ 'on' if nav_active in ('coach', 'training') }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>Coach</a>
-  <a href="/matches" class="{{ 'on' if nav_active == 'matches' }}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M8 4v16"/></svg>Matches</a>
-  <a href="/stats" class="{{ 'on' if nav_active == 'stats' }}"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Stats</a>
-  <a href="/progress" class="{{ 'on' if nav_active == 'progress' }}"><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16l4-5 3 3 5-7"/></svg>Fortschritt</a>
+  <a class="g-brand" href="/" style="display:none"><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></i>cstaktik</a>
+  <div class="g-main">
+    <a href="/" class="{{ 'on' if nav_active in ('coach', 'training') }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>Coach</a>
+    <a href="/matches" class="{{ 'on' if nav_active == 'matches' }}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v16"/></svg>Matches</a>
+    <a href="/stats" class="{{ 'on' if nav_active == 'stats' }}"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Stats</a>
+    <a href="/progress" class="{{ 'on' if nav_active == 'progress' }}"><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16l4-5 3 3 5-7"/></svg>Fortschritt</a>
+  </div>
+  <div class="g-side">
+    <div class="g-lab">Werkzeuge</div>
+    <a href="/clips" data-p="/clips"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>Clips</a>
+    <a href="/warmup" data-p="/warmup"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Warm-up</a>
+    <a href="/kurs" data-p="/kurs"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg>Kurs</a>
+    <a href="/wissen" data-p="/wissen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></svg>CS-Wissen</a>
+    <a href="/training" data-p="/training"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>Training</a>
+  </div>
+  <div class="g-foot">
+    <a href="/mehr" class="{{ 'on' if nav_active == 'settings' }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Einstellungen</a>
+  </div>
 </nav>
+<script>
+(function () {  // Werkzeug-Link der aktuellen Seite hervorheben
+  var p = location.pathname;
+  document.querySelectorAll(".gnav [data-p]").forEach(function (a) {
+    if (p === a.getAttribute("data-p") || p.indexOf(a.getAttribute("data-p") + "/") === 0) a.classList.add("on");
+  });
+})();
+</script>
+<style>@media (min-width: 960px) { .gnav .g-brand { display: flex !important; } }</style>

@@ -134,8 +134,11 @@ def test_nav_has_four_tabs_and_settings_icon():
     for path in ("/", "/matches", "/progress", "/training", "/mehr"):
         page = TestClient(api.app).get(path).text
         nav = re.search(r'<nav class="gnav".*?</nav>', page, re.S).group(0)
-        tabs = re.findall(r'<a href="([^"]+)"[^>]*>.*?</svg>([^<]+)</a>', nav, re.S)
+        main = re.search(r'<div class="g-main">.*?</div>', nav, re.S).group(0)  # Handy-Tabs (PC: Seitenleiste oben)
+        tabs = re.findall(r'<a href="([^"]+)"[^>]*>.*?</svg>([^<]+)</a>', main, re.S)
         assert tabs == [("/", "Coach"), ("/matches", "Matches"), ("/stats", "Stats"), ("/progress", "Fortschritt")], path
+        side = re.findall(r'<a href="([^"]+)" data-p=', nav)  # Werkzeuge nur in der PC-Seitenleiste
+        assert side == ["/clips", "/warmup", "/kurs", "/wissen", "/training"], path
         assert 'href="/mehr" aria-label="Einstellungen"' in page, path
     nav = re.search(r'<nav class="gnav".*?</nav>', TestClient(api.app).get("/training").text, re.S).group(0)
     assert re.search(r'href="/"\s+class="on"', nav)  # Training gehört zum Kurs
@@ -175,3 +178,21 @@ def test_strength_and_weakness_only_with_solid_data():
     assert sw["strong"] is None and sw["weak"]["title"] == "Trades" and sw["weak"]["src"]
     assert api._strength_weakness({"sid": ME, "sides": [], "levers": [], "impact": None}) == {"strong": None,
                                                                                             "weak": None}
+
+
+def test_home_form_card_from_stats(monkeypatch):
+    """Startseite (Design 2.0): Form auf einen Blick mit denselben Zahlen wie die Stats-Seite."""
+    from cstaktik import stats_view
+
+    _entry("m1", "2999-01-01T10:00")
+    _focus()
+    fake = {"tot": {"x": 1}, "tiles": [{"key": "rating", "value": "1,12", "cmp": "up", "delta": "+0,08",
+                                         "spark": {"d": "M0,1 L100,2", "w": 100, "h": 28}},
+                                        {"key": "kd", "value": "1,30"}, {"key": "adr", "value": "84,2"}],
+            "sel_n": 7, "won": 4, "lost": 3, "form": ["w", "l", "w", "w", "d"]}
+    monkeypatch.setattr(stats_view, "build", lambda hist, sid, n="10", cur_map="": fake)
+    home = _login().get("/").text
+    card = home[home.index('data-block="form"'):home.index('data-block="tiles"')]
+    assert "1,12" in card and "+0,08" in card and 'class="fw-d up"' in card and "4–3" in card
+    assert re.findall(r'<i class="r-([wld])">', card) == ["w", "l", "w", "w", "d"] and "84,2" in card
+    assert '<a class="formw" href="/stats"' in home

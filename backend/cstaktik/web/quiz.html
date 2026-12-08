@@ -4,8 +4,8 @@
 <style>
 .back { font-size: 13px; color: var(--muted); }
 .tq { margin-top: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--orange); }
-.tq .meta { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.tq .q { font-family: var(--cond); font-weight: 800; font-size: 22px; text-transform: uppercase; margin: 4px 0 6px; }
+.tq .meta { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tq .q { font-family: var(--cond); font-weight: 750; font-size: 22px; margin: 4px 0 6px; }
 .tq .lage { font-size: 15px; line-height: 1.45; }
 .opts { display: grid; gap: 8px; margin-top: 12px; }
 .opt { font: inherit; font-weight: 700; text-align: left; padding: 11px 12px; background: var(--surface-2); color: var(--text);
@@ -14,24 +14,24 @@
 .opt.pick { outline: 2px solid var(--orange); outline-offset: 2px; }
 .opt.mine { border-color: var(--loss); } .opt.best { border-color: var(--win); background: rgba(70,167,88,.1); }
 .res { margin-top: 12px; font-size: 14.5px; line-height: 1.45; }
-.res .v { font-family: var(--cond); font-weight: 800; font-size: 18px; text-transform: uppercase; }
+.res .v { font-family: var(--cond); font-weight: 750; font-size: 18px; }
 .res .v.ok { color: var(--win); } .res .v.no { color: var(--orange); }
 .res .nx { margin-top: 8px; padding: 10px 12px; background: rgba(70,167,88,.1); border-left: 3px solid var(--win); }
-.res .nx b { display: block; font-family: var(--cond); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--win); }
-.nextq { display: block; width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 12px; background: var(--orange); color: #111;
+.res .nx b { display: block; font-family: var(--cond); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--win); }
+.nextq { display: block; width: 100%; margin-top: 12px; padding: 12px; border: 0; border-radius: 12px; background: var(--orange); color: var(--accent-ink);
   font: inherit; font-weight: 800; cursor: pointer; }
 .tq { scroll-margin-top: 12px; }
 .res a { display: inline-block; margin-top: 10px; font-family: var(--cond); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--orange); }
 .ptabs { display: flex; gap: 6px; margin: 12px 0 8px; }
 .ptabs a { padding: 6px 12px; border: 1px solid var(--line); font-family: var(--cond); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-.ptabs a.on { background: var(--orange); color: #111; border-color: var(--orange); }
-.qmap { display: block; width: 100%; height: auto; margin-top: 10px; background: #07090d; }
-.qmap .qme { fill: #ff9f1c; stroke: #111; } .qmap .qm { fill: #5d79ae; } .qmap .qf { fill: none; stroke: #e5484d; stroke-width: 3; }
-.qmap .ql { fill: #e9e6df; } .qmap .qrev { display: none; } .qmap.done .qrev { display: inline; }
-.qmap .qshot { stroke: #e5484d; } .qmap .qk { fill: #e5484d; } .qmap .qd { fill: #e9e6df; }
+.ptabs a.on { background: var(--orange); color: var(--accent-ink); border-color: var(--orange); }
+.qmap { display: block; width: 100%; height: auto; margin-top: 10px; background: var(--bg); }
+.qmap .qme { fill: var(--orange); stroke: #111; } .qmap .qm { fill: #5d79ae; } .qmap .qf { fill: none; stroke: var(--loss); stroke-width: 3; }
+.qmap .ql { fill: var(--text); } .qmap .qrev { display: none; } .qmap.done .qrev { display: inline; }
+.qmap .qshot { stroke: var(--loss); } .qmap .qk { fill: var(--loss); } .qmap .qd { fill: var(--text); }
 .qleg { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.kfrom { margin: 8px 0; padding: 8px 10px; border-left: 3px solid #e5484d; background: rgba(229,72,77,.08); font-weight: 650; }
-.score { margin-top: 16px; font-family: var(--cond); font-weight: 800; font-size: 20px; text-transform: uppercase; }
+.kfrom { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--loss); background: rgba(229,72,77,.08); font-weight: 650; }
+.score { margin-top: 16px; font-family: var(--cond); font-weight: 750; font-size: 20px; }
 </style>
 {% endblock %}
 {% block hero %}
