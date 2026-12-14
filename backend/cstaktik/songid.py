@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -127,7 +128,12 @@ def from_acoustid(path: str, key: str | None = None, timeout: float = 10.0) -> t
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8"))
-    except Exception as e:  # noqa: BLE001 - kein Netz, Schlüssel falsch: ohne Erkennung weiter
+    except urllib.error.HTTPError as e:  # z. B. 400 bei falschem Schlüssel: Meldung steht im Text der Antwort
+        try:
+            data = json.loads(e.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            return None, f"AcoustID antwortet mit Fehler {e.code}"
+    except Exception as e:  # noqa: BLE001 - kein Netz, Zeitüberschreitung: ohne Erkennung weiter
         return None, f"AcoustID nicht erreichbar ({type(e).__name__})"
     if data.get("status") != "ok":
         return None, f"AcoustID: {(data.get('error') or {}).get('message', 'Fehler')}"
