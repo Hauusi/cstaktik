@@ -213,3 +213,27 @@ def test_length_choice_from_form(monkeypatch):
     assert calls == ["abschnitt", "kills", "abschnitt"]  # Standard: Song-Abschnitt
     for x in clips.jobs("Hausi"):
         c.post(f"/clips/{x['id']}/delete", headers=O)
+
+
+def test_demo_kills_script_has_own_steamid():
+    from cstaktik import demo_kills
+
+    c = _client()
+    page = c.get("/clips").text
+    assert 'data-block="demo"' in page and "/auth/steam" in page and "kills-aus-demo.cmd\" download" not in page
+    assert c.get("/clips/kills-aus-demo.cmd").status_code == 400  # ohne Steam keine SteamID
+    me = "76561198000000001"
+    accounts.link_steamid("Hausi", me)
+    assert '/clips/kills-aus-demo.cmd" download' in c.get("/clips").text
+    r = c.get("/clips/kills-aus-demo.cmd")
+    assert r.status_code == 200 and 'filename="kills-aus-demo.cmd"' in r.headers["content-disposition"]
+    body = r.text
+    assert f'set "STEAMID={me}"' in body and "\r\n" in body and body.isascii()
+    assert 'call "%CSDM%" analyze "%~1"' in body
+    assert ("--mode player --steamids %STEAMID% --event kills --start-seconds-before 3 --end-seconds-after 2 "
+            "--concatenate-sequences") in body
+    try:
+        demo_kills.script("123 & del")
+        raise AssertionError("ungültige SteamID muss abgelehnt werden")
+    except ValueError:
+        pass

@@ -1035,7 +1035,19 @@ def clips_page() -> str:
     js = clips.jobs(_USER.get())
     return _env.get_template("clips.html").render(
         nav_active="tools", jobs=_running_jobs(), items=js, busy=any(j.get("status") in ("wartet", "läuft") for j in js),
-        ffmpeg=bool(shutil.which("ffmpeg")), version=_code_version())
+        ffmpeg=bool(shutil.which("ffmpeg")), version=_code_version(), me=_me())
+
+
+@app.get("/clips/kills-aus-demo.cmd")
+def clips_demo_script() -> Response:
+    """Windows-Datei für den eigenen PC: Demo draufziehen, CS Demo Manager nimmt alle eigenen Kills als Video auf."""
+    from cstaktik import demo_kills
+
+    me = _me()
+    if not me:
+        raise HTTPException(400, "Erst mit Steam verbinden, dann kennt die Datei deine SteamID.")
+    return Response(demo_kills.script(me), media_type="application/octet-stream",
+                    headers={"Content-Disposition": 'attachment; filename="kills-aus-demo.cmd"'})
 
 
 def _code_version() -> str:

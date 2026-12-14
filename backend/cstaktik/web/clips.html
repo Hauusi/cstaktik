@@ -9,6 +9,8 @@
 .cf label { font-size: 13px; font-weight: 700; color: var(--muted); } .cf small { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
 .cf input[type=file], .cf input[type=text], .cf textarea { width: 100%; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font: inherit; }
 .cf button { height: 50px; border: 0; border-radius: 14px; background: var(--orange); color: var(--accent-ink); font: inherit; font-weight: 800; font-size: 16px; cursor: pointer; }
+.dk { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; color: var(--text-2); }
+.dk a { color: var(--orange); font-weight: 700; }
 .cf details summary { cursor: pointer; color: var(--orange); font-weight: 700; font-size: 14px; list-style: none; }
 .cf > *, .cf .grp > * { min-width: 0; } .cf select { width: 100%; max-width: 100%; }
 .cf .lb { font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -95,6 +97,17 @@
   <button type="submit" id="cgo">Hochladen und schneiden</button>
   <div class="up" id="cup" hidden><div class="upb"><i id="cbar"></i></div><small id="cmsg">Lädt hoch …</small></div>
 </form>
+<details class="cf" style="display:block" data-block="demo"><summary>Alle Kills aus einer Demo (am eigenen PC)</summary>
+  <small style="display:block;margin-top:8px">Der Server kann CS2 nicht abspielen. Das macht CS Demo Manager (kostenlos) auf deinem Windows-PC: Er startet CS2, springt zu jedem deiner Kills und nimmt 3 s davor bis 2 s danach auf, alles in einem Video.</small>
+  <ol class="dk">
+    <li>In CS Demo Manager einmal unter Einstellungen › Video HLAE und FFmpeg einrichten.</li>
+    <li>Steam starten, FACEIT-Anticheat beenden (sonst startet CS2 nicht).</li>
+    <li>{% if me %}<a href="/clips/kills-aus-demo.cmd" download>Datei „kills-aus-demo.cmd“ laden</a> (deine SteamID ist schon drin){% else %}<a href="/auth/steam">Mit Steam verbinden</a>, dann erscheint hier die Datei mit deiner SteamID{% endif %}.</li>
+    <li>Die .dem-Datei mit der Maus auf diese Datei ziehen. Die Demo wird analysiert, dann nimmt CS2 auf. Nichts anklicken, bis es fertig ist.</li>
+    <li>Das Video liegt danach im Ordner der Demo. Hier oben hochladen, dann schneidet das Tool daraus den Edit.</li>
+  </ol>
+  <small style="display:block">Windows warnt beim ersten Start vielleicht („Unbekannter Herausgeber“), weil die Datei aus dem Netz kommt. Sie ist reiner Text und lässt sich mit dem Editor ansehen. Auflösung und Bildrate kommen aus den Video-Einstellungen von CS Demo Manager.</small>
+</details>
 <details class="cf" style="display:block"><summary>Warum der Schnitt so aussieht</summary>
   <small style="display:block;margin-top:8px">
   · <b>Schnitte auf dem Schlag:</b> wirken angenehmer als Schnitte daneben, auch wenn man es nicht bewusst merkt (<a href="https://escholarship.org/content/qt1rq255xj/qt1rq255xj.pdf">Studie zu Schnitt und Beat</a>; <a href="https://arxiv.org/pdf/2108.00970">Analyse von 329 Musikvideos</a>).<br>
