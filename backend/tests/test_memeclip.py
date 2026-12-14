@@ -849,3 +849,12 @@ def test_push_keeps_length_and_respects_material():
     assert segs[0]["ss"] + memeclip.push_pts(h0, v0, segs[0]["out"])[1] <= 3.5 + 1e-3
     assert "push" not in segs[1] and segs[2]["push"][1] == memeclip.PUSH_V
     assert memeclip.plan_push(segs, 3.0, {"a": 10.0, "b": 10.0}) == 0  # vor dem Drop: kein Schub
+
+
+def test_loop_image_gets_text_part_grade():
+    # Video beginnt im Text-Teil fast schwarz-weiß: das Schleifenbild am Ende braucht dieselbe Farbe, sonst springt
+    # es bei jeder Wiederholung von bunt auf grau
+    vf = memeclip.loop_vf(23.7, 8.0)
+    assert vf.startswith(f"hue=s={memeclip.DROP_SAT},eq=contrast=1.08,")
+    assert "fade=t=in:st=23.700" in vf
+    assert not memeclip.loop_vf(23.7, None).startswith("hue")

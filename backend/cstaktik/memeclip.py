@@ -2734,6 +2734,14 @@ def punch_times(marks: list[dict], t_drop: float | None) -> list[float]:
     return [k for k in ks if k >= t_drop - 0.05 and abs(k - t_drop) > 0.06]
 
 
+def loop_vf(start: float, t_drop: float | None) -> str:
+    """Filter für das Schleifenbild (erstes Bild, wird am Ende eingeblendet). Es kommt ungefärbt aus dem ersten Stück;
+    das Video beginnt aber im Text-Teil fast schwarz-weiß. Ohne dieselbe Farbe springt es bei jeder Wiederholung von
+    bunt auf grau (gemessen am Nutzer-Clip 2026-12-14)."""
+    grade = f"hue=s={DROP_SAT},eq=contrast=1.08," if t_drop else ""
+    return f"{grade}format=rgba,fade=t=in:st={start:.3f}:d={LOOP_S}:alpha=1"
+
+
 def punch_vf(kills: list[float], t_drop: float | None) -> str:
     """Treffer-Puls: auf dem Kill-Schuss (liegt auf dem Beat) springt das Bild 4,5 % näher und gleitet sofort
     zurück, dazu ein kurzer Helligkeits- und Farbversatz-Schlag (rote/blaue Kante). Am Drop doppelt so stark. Alles
@@ -3432,7 +3440,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         punch = punch_vf(punch_times(marks, t_drop), t_drop) if (CLEAN_EDIT and style == "hart") else ""
         fc += f"[vc0]{transition_vf(tcuts)}{whip_vf(wcuts)}{grade}{punch}null[vc];"
         lp = max(total - LOOP_S, 0)
-        fc += (f"[LOOPIN]format=rgba,fade=t=in:st={lp:.3f}:d={LOOP_S}:alpha=1[lp];"
+        fc += (f"[LOOPIN]{loop_vf(lp, t_drop)}[lp];"
                f"[vc][lp]overlay=0:0:enable='gte(t,{lp:.3f})'[v0];")
         last, k = "v0", n + 1  # Eingang n ist die Musik, danach je Wort ein Bild
         wall_words: list[dict] = []
