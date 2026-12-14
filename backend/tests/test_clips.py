@@ -260,3 +260,38 @@ def test_style_from_form(monkeypatch):
     assert "Tempo-Schub in 2 Stücken" in c.get("/clips").text
     for x in clips.jobs("Hausi"):
         c.post(f"/clips/{x['id']}/delete", headers=O)
+
+
+from cstaktik.clips import detect_song as _REAL_DETECT  # noqa: E402 - vor dem Ersetzen im conftest gemerkt
+
+
+def test_song_detected_from_music_file_when_field_empty(monkeypatch):
+    from cstaktik import lrclib
+
+    calls = {}
+
+    def fake_beat(src, music, out, music_ss=0.0, words=None, progress=None, song=None, fmt="hoch", lyrics_shift=0.0,
+                  drop_at=None, length="abschnitt", style="hart"):
+        calls["song"] = song
+        open(out, "wb").write(b"video")
+        return {"kills": [1], "seconds": 9.5, "bpm": 120.0}
+
+    monkeypatch.setattr(clips, "detect_song", _REAL_DETECT)
+    monkeypatch.setattr(lrclib, "fetch", lambda q, dur=None: {"track": "Last Christmas", "artist": "Wham!",
+                                                               "duration": 999, "lines": [(1.0, "x")]}
+                        if q == "Wham - Last Christmas" else None)
+    monkeypatch.setattr(memeclip, "duration", lambda p: 30.0)
+    monkeypatch.setattr(memeclip, "make_beat", fake_beat)
+    monkeypatch.setattr(clips, "start", lambda d, user=None: clips.render(d, user))
+    c = _client()
+    c.post("/clips", files={"video": ("a.mp4", b"x" * 10, "video/mp4"),
+                            "music": ("Wham_-_Last_Christmas_Official_Video.mp3", b"y", "audio/mpeg")},
+           data={"music_ss": "5"}, headers=O, follow_redirects=False)
+    assert calls["song"] == "Wham - Last Christmas"
+    assert "Song: „Wham - Last Christmas“ aus dem Dateinamen." in c.get("/clips").text
+    c.post("/clips", files={"video": ("a.mp4", b"x" * 10, "video/mp4"),
+                            "music": ("Wham_-_Last_Christmas.mp3", b"y", "audio/mpeg")},
+           data={"music_ss": "5", "song": "Paparazzi Lady Gaga"}, headers=O, follow_redirects=False)
+    assert calls["song"] == "Paparazzi Lady Gaga"  # eingetippter Song hat Vorrang
+    for x in clips.jobs("Hausi"):
+        c.post(f"/clips/{x['id']}/delete", headers=O)

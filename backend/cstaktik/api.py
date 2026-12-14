@@ -1107,7 +1107,8 @@ async def clips_upload(video: list[UploadFile] = File(...), music: UploadFile | 
                     lyrics=clips.lyrics_text(lyrics), song=" ".join(song.split())[:120],
                     fmt="quer" if fmt == "quer" else "hoch", lyrics_shift=_shift(lyrics_shift),
                     drop_at=_music_start(drop_at), length="kills" if vlen == "kills" else "abschnitt",
-                    style="clean" if style == "clean" else "hart", created=pipeline.coaching_now())
+                    style="clean" if style == "clean" else "hart", created=pipeline.coaching_now(),
+                    music_name=(music.filename or "")[:200] if has_music else "")
     clips.start(d, _USER.get())
     return RedirectResponse("/clips", status_code=303)
 
@@ -1161,6 +1162,7 @@ async def clips_new(request: Request) -> JSONResponse:
                     drop_at=_music_start(body.get("drop_at")),
                     length="kills" if body.get("vlen") == "kills" else "abschnitt",
                     style="clean" if body.get("style") == "clean" else "hart",
+                    music_name=str(body.get("music") or "")[:200],
                     created=pipeline.coaching_now(),
                     video_exts=exts, music_ext=mext)
     return JSONResponse({"id": d.name})

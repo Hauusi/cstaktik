@@ -87,9 +87,10 @@
       <label for="cd">Drop bei Sekunde (im Song, optional)</label>
       <input id="cd" type="text" name="drop_at" inputmode="decimal" placeholder="leer = automatisch">
       <small>Ab hier wird es farbig, der stärkste Kill-Moment beginnt genau hier, danach nur noch betonte Wörter: die Sekunde im Song, an der es richtig abgeht. Leer: das Tool sucht die Stelle, an der die Musik am stärksten anzieht.</small>
-      <label for="cg">Songname und Künstler (für den Songtext)</label>
-      <div class="sg"><input id="cg" type="text" name="song" maxlength="120" placeholder="z. B. Paparazzi Lady Gaga" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="cgl">
+      <label for="cg">Songname und Künstler (optional, sonst automatisch)</label>
+      <div class="sg"><input id="cg" type="text" name="song" maxlength="120" placeholder="leer = aus der Musikdatei erkennen" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="cgl">
         <ul id="cgl" role="listbox" hidden></ul></div>
+      <small>Leer lassen: Das Tool erkennt den Song selbst, zuerst aus den Angaben in der Musikdatei (Titel, Interpret), dann über den Audio-Fingerabdruck bei AcoustID (falls auf dem Server eingerichtet; gesendet werden nur Fingerabdruck und Länge, nicht die Musik), zuletzt aus dem Dateinamen. Welcher Song erkannt wurde, steht danach im Auftrag. Nur wenn das nicht klappt, hier eintippen.</small>
       <small>Bekannte Songs: Beim Tippen erscheinen Vorschläge mit Bild. Die App holt den Songtext mit Zeitstempeln von LRCLIB (lrclib.net, kostenlos) und findet die Stelle im Song selbst. Gesendet wird nur der getippte Songname (an LRCLIB und an Deezer). Von Deezer kommen die Bilder und die 30-Sekunden-Hörprobe: Wo sie in deiner Datei liegt, ist meist die Hook, dort kommt bei leerem „Musik ab“ der Drop hin. Ist der Song dort nicht zu finden, füll das Feld darunter aus.</small>
       <label for="csh">Songtext früher/später (Sekunden, z. B. -0,2 oder 0,3)</label>
       <input id="csh" type="text" name="lyrics_shift" inputmode="decimal" placeholder="0">
@@ -143,6 +144,7 @@
   {% if j.music_hook and not (j.music_found and "Deezer" in j.music_found) %}<div class="st">Deezer-Hörprobe: {{ j.music_hook }}.</div>{% endif %}
   {% if j.drop %}<div class="st">Aufbau: Text-Teil (schwarz-weiß) bis Sekunde {{ j.drop|string|replace(".", ",") }}, dann Drop und Kills in Farbe, nur noch betonte Wörter.</div>{% endif %}
   {% if j.story %}<div class="st">Spannungskurve: {{ j.story }}.</div>{% endif %}
+  {% if j.song_found %}<div class="st">Song: {{ j.song_found }}.</div>{% endif %}
   {% if j.music and j.style %}<div class="st">Stil: {{ "Clean" if j.style == "clean" else "Hart" }}{% if j.style != "clean" and j.pushed is not none %} · Tempo-Schub in {{ j.pushed }} {{ "Stück" if j.pushed == 1 else "Stücken" }}{% endif %}.</div>{% endif %}
   {% if j.music and j.music_auto %}<div class="st">Musik ab Sekunde {{ j.music_used|string|replace(".", ",") }}: Drop automatisch gefunden, der erste Kill liegt etwa darauf.</div>
   {% elif j.music and j.music_found %}<div class="st">Musik: {{ j.music_found }}. Anderer Start: Sekunde bei „Musik ab“ eintragen.</div>

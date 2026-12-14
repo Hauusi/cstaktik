@@ -97,3 +97,12 @@ def _no_deezer_preview(monkeypatch):
     from cstaktik import preview
 
     monkeypatch.setattr(preview, "deezer_preview_url", lambda q, timeout=6.0: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_song_lookup(monkeypatch):
+    """Tests fragen nie AcoustID/LRCLIB nach dem Song der hochgeladenen Musik (eigene Tests setzen es zurück)."""
+    from cstaktik import clips
+
+    monkeypatch.delenv("ACOUSTID_API_KEY", raising=False)
+    monkeypatch.setattr(clips, "detect_song", lambda d, music, st: None)

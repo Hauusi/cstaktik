@@ -125,6 +125,20 @@ def find_start(music: str, lyrics: str, song: str | None) -> tuple[float | None,
     return t, f"{hit['track']} {hit['artist']}", f"{name}: {why}, ab Sekunde {t:.1f}"
 
 
+def detect_song(d: Path, music: str, st: dict) -> str | None:
+    """Song der Musikdatei erkennen; ein Kandidat zählt als bestätigt, wenn LRCLIB ihn mit Zeitstempeln kennt."""
+    from cstaktik import lrclib, memeclip, songid
+
+    set_state(d, step="Song erkennen")
+    try:
+        dur = memeclip.duration(music)
+    except Exception:  # noqa: BLE001
+        dur = None
+    q, why = songid.identify(music, st.get("music_name"), check=lambda x: lrclib.fetch(x, dur) is not None)
+    set_state(d, song_auto=q, song_found=why)
+    return q
+
+
 def render(d: Path, user: str | None = None) -> None:
     """Einen Auftrag schneiden (blockiert; für den Hintergrund-Thread). Fehler landen als Text im Status."""
     from cstaktik import memeclip
@@ -143,6 +157,8 @@ def render(d: Path, user: str | None = None) -> None:
                 drop_at = float(st["drop_at"]) if (st.get("drop_at") if st.get("drop_at") is not None else -1) >= 0 \
                     else None
                 hook = None
+                if not song:  # kein Songname eingetippt: aus der Datei erkennen (Angaben, Fingerabdruck, Dateiname)
+                    song = detect_song(d, music, st)
                 if ss < 0 and song and not words:
                     # Song gewählt, kein Text: Hook über die Deezer-Hörprobe (Nutzer: "welcher Part der beste ist");
                     # Musik startet INTRO_S davor (Text-Teil als Aufbau), der Drop kommt auf die Hook
