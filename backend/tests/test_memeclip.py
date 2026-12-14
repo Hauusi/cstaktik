@@ -858,3 +858,62 @@ def test_loop_image_gets_text_part_grade():
     assert vf.startswith(f"hue=s={memeclip.DROP_SAT},eq=contrast=1.08,")
     assert "fade=t=in:st=23.700" in vf
     assert not memeclip.loop_vf(23.7, None).startswith("hue")
+
+
+def _sch(*ws):
+    """Wörter wie aus lyric_schedule: (Start, Ende, Text[, gezogen bis])."""
+    return [{"a": a, "end": e, "b": e, "txt": t, "sung": (r[0] if r else None)} for a, e, t, *r in ws]
+
+
+def test_word_fx_zoom_before_drop_echo_on_exclamations():
+    s = _sch((0.0, 0.5, "WE"), (0.5, 1.0, "GO"), (1.0, 1.6, "HARD"), (1.6, 2.4, "WHOA-OH"), (2.4, 2.6, "OH"),
+             (2.6, 3.4, "FIRE"), (3.4, 4.0, "FIRE"), (4.0, 5.2, "BURN", 5.1), (5.2, 6.0, "NOW"), (6.2, 7.0, "UP"))
+    fx = memeclip.word_fx(s, drop=6.1)
+    assert fx[8] == "zoom"            # letztes Wort vor dem Drop
+    assert fx[1] == "zoom"            # Schlagwort "GO"
+    assert fx[9] is None              # "UP" wäre Schlagwort, aber schon 2 Zoom-Wörter
+    assert fx[3] == "echo"            # Ausruf WHOA-OH
+    assert fx[4] is None              # "OH" steht zu kurz für ein Echo
+    assert fx[6] == "echo"            # direkt wiederholtes Wort
+    assert fx[7] == "echo"            # lang gezogen (1,1 s gesungen)
+    assert fx[0] is None and fx[2] is None and fx[5] is None
+    # ohne Drop nur Schlagwörter, nie zwei Zoom-Wörter direkt hintereinander
+    s2 = _sch((0.0, 0.5, "GO"), (0.5, 1.0, "GO"), (1.0, 1.5, "NOW"))
+    assert memeclip.word_fx(s2, None) == ["zoom", "echo", "zoom"]
+
+
+def _fl(a, t, eol=False, b=None):
+    return {"a": a, "b": b if b is not None else a + 0.2, "txt": t, "eol": eol}
+
+
+def test_sub_lines_only_fast_lines_before_drop():
+    flat = [_fl(0.0, "sweet,"), _fl(0.2, "sweet"), _fl(0.4, "crazy"), _fl(0.6, "love", True),   # schnell
+            _fl(1.5, "I'm"), _fl(2.1, "going"), _fl(2.7, "blind", True, 3.2),                      # langsam
+            _fl(4.0, "let's"), _fl(4.2, "lose"), _fl(4.4, "our"), _fl(4.6, "minds", True),         # nach dem Drop
+            ]
+    walls = [{"a": 0.6, "b": 1.0, "txt": "TONIGHT", "eol": True}]
+    flat[3]["eol"] = False  # Zeile endet mit dem Wand-Wort
+    rest, subs = memeclip.sub_lines(flat, walls, drop=4.0)
+    assert len(subs) == 1
+    assert [w for _, w in subs[0]["words"]] == ["sweet,", "sweet", "crazy", "love", "TONIGHT"]
+    assert subs[0]["a"] == 0.0 and subs[0]["end"] <= 1.5  # endet spätestens mit der nächsten Zeile
+    assert [x["txt"] for x in rest] == ["I'm", "going", "blind", "let's", "lose", "our", "minds"]
+    # ohne Zeilenenden oder ohne Drop: keine Untertitel
+    no_eol = [dict(x, eol=False) for x in flat]
+    assert memeclip.sub_lines(no_eol, [], 4.0)[1] == []
+    assert memeclip.sub_lines(flat, walls, None)[1] == []
+
+
+def test_printable_can_keep_case():
+    f = str(memeclip.SUB_FONT)
+    assert memeclip.printable("I'm goin' blind", f, upper=False) == "I'm goin' blind"
+    assert memeclip.printable("blind", f) == "BLIND"
+
+
+def test_text_fx_tracks_render(tmp_path):
+    sched = [{"a": 0.0, "b": 0.4, "txt": "GO", "eol": False, "stop": 0.4},
+             {"a": 0.4, "b": 1.0, "txt": "WHOA-OH", "eol": True, "stop": 1.0}]
+    memeclip.render_lyric_track(sched, 1.0, tmp_path / "l.mov", 540, 190, fps=10, drop=1.0)
+    memeclip.render_sub_track([{"a": 0.0, "end": 0.9, "words": [(0.0, "sweet,"), (0.2, "sweet"), (0.4, "love")]}],
+                              1.0, tmp_path / "s.mov", 540, fps=10)
+    assert (tmp_path / "l.mov").stat().st_size > 0 and (tmp_path / "s.mov").stat().st_size > 0

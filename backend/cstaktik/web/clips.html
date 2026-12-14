@@ -209,7 +209,7 @@
       var n = w.txt.length, k = Math.min(n, Math.floor(Math.min((t - w.a) / 0.2, 1) * n) + 1);
       lt.textContent = w.txt.slice(0, k);
       var px = data.size * v.clientWidth;
-      lt.style.fontSize = (w.wall ? px * 0.7 : px) + "px";
+      lt.style.fontSize = (w.sub ? px * 0.25 : w.wall ? px * 0.7 : px) + "px";
       lt.style.top = (data.y * 100) + "%";
       lt.style.color = w.dark ? "#111" : "#fff";
       lt.style.textShadow = w.dark ? "0 0 10px rgba(255,255,255,.4)" : "0 3px 8px rgba(0,0,0,.7)";

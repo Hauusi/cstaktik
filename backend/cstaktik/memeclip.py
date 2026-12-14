@@ -2158,17 +2158,18 @@ LOOKALIKE = str.maketrans({
 })
 
 
-def printable(text: str, font_file: str) -> str:
+def printable(text: str, font_file: str, upper: bool = True) -> str:
     """Text so umformen, dass die Schrift jedes Zeichen hat: Unicode vereinheitlichen, Doppelgänger aus anderen
-    Alphabeten ersetzen, Großbuchstaben, unsichtbare Zeichen weg. Was die Schrift dann noch nicht kennt, wird
+    Alphabeten ersetzen, Großbuchstaben (``upper``), unsichtbare Zeichen weg. Was die Schrift dann noch nicht kennt, wird
     weggelassen (vorher erschien dafür ein Kästchen, gesehen bei "MY")."""
     import unicodedata
 
     # Klammern aus dem Songtext (Hintergrund-Gesang) nicht anzeigen (Nutzer: "die () sollen nicht angezeigt werden")
-    t = unicodedata.normalize("NFKC", text).translate(LOOKALIKE).upper().replace("(", "").replace(")", "")
+    t = unicodedata.normalize("NFKC", text).translate(LOOKALIKE)
+    t = (t.upper() if upper else t).replace("(", "").replace(")", "")
     t = "".join(c for c in t if unicodedata.category(c)[0] != "C")  # Steuer- und unsichtbare Zeichen
     t = "".join(c for c in t if c == " " or _has_glyph(c, font_file))
-    return t.strip() or text.strip().upper()
+    return t.strip() or (text.strip().upper() if upper else text.strip())
 
 
 def _has_glyph(c: str, font_file: str) -> bool:
@@ -2198,6 +2199,117 @@ FLICKER = (0.55, 0.3)  # lang stehendes Zeilenende: ab 0,55 s für 0,3 s Farbwec
 FADE_IN_S = 0.08  # Wort blendet so schnell ein (statt hart zu erscheinen)
 BLUR_OUT_PX = 10  # so verschwommen wird ein Wort beim Ausblenden am Zeilenende
 LYRIC_FPS = 30  # Textspur mit 30 Bildern/s (reicht für Text, halbiert die Rechenzeit)
+
+# Text-Effekte nach dem viralen Vorbild-Clip (2026-11-23, Bild für Bild): gelbes "WHOA-OH" mit grünem Echo, das sich
+# wiederholt; "GO" fliegt grau mit Zoom-Unschärfe herein und wird rot; kleine Serifen-Untertitel im Schwarz-Weiß-Teil,
+# die sich beim Singen aufbauen ("sweet, sweet cra…" mitten im Aufbau)
+ECHO_WORDS = {"oh", "ohh", "ooh", "oooh", "whoa", "woah", "wo", "yeah", "yeh", "hey", "ay", "ayy", "ah", "aah", "na",
+              "la", "uh", "eh", "yo"}
+ECHO_HELD_S = 0.8   # so lange gezogenes Wort bekommt auch ein Echo
+ECHO_MIN_S = 0.35   # kürzer stehende Wörter: kein Echo (keine Zeit dafür)
+ECHO_EVERY = 0.16   # alle 0,16 s löst sich eine Kopie vom Wort
+ECHO_LIFE = 0.5     # so lange wächst und verblasst eine Kopie
+ECHO_RISE = 0.42    # so weit (Anteil der Schriftgröße) wandert eine Kopie nach oben bzw. unten
+ECHO_ALPHA = 0.6
+ECHO_MAX = 4
+HYPE_WORDS = {"go", "now", "run", "up", "fire", "rise", "jump", "drop", "fly", "boom", "bang", "kill", "die", "shoot",
+              "move", "crazy", "wild", "loud", "wake", "los", "jetzt"}
+ZOOM_S = 0.16       # Zoom-Wort fliegt in dieser Zeit groß und verschwommen an seinen Platz
+ZOOM_FROM = 1.9
+ZOOM_RED_S = 0.12   # danach noch so lange grau, dann rot
+ZOOM_GREY = (185, 185, 185)
+ZOOM_RED = (235, 38, 38)
+ZOOM_MAX = 2        # höchstens so viele Zoom-Wörter je Video (sonst nutzt es sich ab)
+TEXT_FX = True      # Echo-/Zoom-Wörter und Untertitel an (Schalter zum Abschalten)
+
+
+def _norm(t: str) -> str:
+    return "".join(c for c in t.lower() if c.isalnum() or c in "-'")
+
+
+def word_fx(sched: list[dict], drop: float | None) -> list[str | None]:
+    """Effekt je Wort der Textspur: "zoom" (das letzte Wort vor dem Drop, dazu höchstens ein Schlagwort wie "GO"),
+    "echo" (Ausrufe wie "WHOA-OH", ein direkt wiederholtes Wort, ein lang gezogenes Wort) oder None."""
+    fx: list[str | None] = [None] * len(sched)
+    flat = [j for j, x in enumerate(sched) if not x.get("line")]
+    if drop is not None:
+        before = [j for j in flat if sched[j]["a"] < drop - 0.05]
+        if before and sched[before[-1]]["end"] - sched[before[-1]]["a"] >= ZOOM_S + 0.15:
+            fx[before[-1]] = "zoom"
+    for j in flat:
+        if sum(f == "zoom" for f in fx) >= ZOOM_MAX:
+            break
+        x = sched[j]
+        if fx[j] is None and _norm(x["txt"]) in HYPE_WORDS and x["end"] - x["a"] >= ZOOM_S + 0.15 and \
+                "zoom" not in fx[max(j - 1, 0):j + 2]:
+            fx[j] = "zoom"
+    prev = None
+    for j in flat:
+        x = sched[j]
+        w = _norm(x["txt"])
+        parts = [q for q in w.replace("'", "").split("-") if q] or [w]
+        held = x.get("sung") is not None and x["sung"] - x["a"] >= ECHO_HELD_S
+        if fx[j] is None and x["end"] - x["a"] >= ECHO_MIN_S and (
+                all(q in ECHO_WORDS for q in parts) or (w and w == prev) or held):
+            fx[j] = "echo"
+        prev = w
+    return fx
+
+
+def _scaled_alpha(fr, f: float):
+    """Deckkraft eines RGBA-Bilds mit ``f`` (0..1) multiplizieren (im Bild selbst)."""
+    if f < 0.999:
+        fr.putalpha(fr.getchannel("A").point(lambda v, k=f: int(v * k)))
+    return fr
+
+
+def _fx_frame(st: dict, fx: str | None, tau: float, dur: float, width: int, height: int, fill: tuple,
+              echo_px: float, split: bool):
+    """Bild eines Worts mit Effekt zur Zeit ``tau`` nach seinem Beginn (``dur`` = wie lange es steht)."""
+    from PIL import Image
+
+    if fx == "zoom":
+        if tau < ZOOM_S:  # fliegt groß herein; Zoom-Unschärfe = mehrere Kopien zwischen jetziger und größerer Größe
+            e = 1.0 - (1.0 - tau / ZOOM_S) ** 3
+            s = ZOOM_FROM + (1.0 - ZOOM_FROM) * e
+            fr = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            for i in range(5, -1, -1):
+                k = s * (1.0 + 0.09 * i * (1.0 - e))
+                g = _word_frame(st["t"], st["font"], width, height, ZOOM_GREY, (0, 0, 0, 110), None, 0, False,
+                                round(k, 3))
+                fr.alpha_composite(_scaled_alpha(g, 0.35 if i else 1.0))
+            return fr
+        red = tau >= ZOOM_S + ZOOM_RED_S
+        return _word_frame(st["t"], st["font"], width, height, ZOOM_RED if red else ZOOM_GREY,
+                           (120, 0, 0, 170) if red else (0, 0, 0, 150), st["echo"], ECHO_PX, False)
+    fr = _word_frame(st["t"], st["font"], width, height, fill, st["glow"], st["echo"], echo_px, split)
+    if fx != "echo":
+        return fr
+    out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    for k in range(ECHO_MAX):  # Kopien lösen sich nacheinander nach oben und unten und verblassen (hinter dem Wort)
+        born = POP_S + k * ECHO_EVERY
+        age = (tau - born) / ECHO_LIFE
+        if born > dur - 0.15 or not 0.0 <= age < 1.0:
+            continue
+        dy = ECHO_RISE * st["font"].size * (1.0 - (1.0 - age) ** 2)
+        for sgn in (-1, 1):
+            out.alpha_composite(_echo_ghost(st, width, height, sgn * dy, ECHO_ALPHA * (1.0 - age)))
+    out.alpha_composite(fr)
+    return out
+
+
+def _echo_ghost(st: dict, width: int, height: int, dy: float, alpha: float):
+    """Hohle Kopie des Worts (nur Umriss in der Echo-Farbe), um ``dy`` nach oben/unten versetzt."""
+    from PIL import Image, ImageDraw
+
+    font, t = st["font"], st["t"]
+    l, tp, r, b = font.getbbox(t)
+    x = width / 2 - (l + r) / 2
+    y = height / 2 - (tp + b) / 2 + dy
+    im = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(im).text((x, y), t, font=font, fill=(0, 0, 0, 0), stroke_width=max(font.size // 30, 3),
+                            stroke_fill=st["echo"] + (int(255 * alpha),))
+    return im
 
 
 def lyric_schedule(items: list[dict], total: float) -> list[dict]:
@@ -2419,7 +2531,7 @@ def _behind(data: bytes, mask, width: int, height: int) -> bytes:
 
 
 def render_lyric_track(items: list[dict], total: float, path: Path, width: int, height: int,
-                       fps: int = OUT_FPS, masks: dict | None = None) -> None:
+                       fps: int = OUT_FPS, masks: dict | None = None, drop: float | None = None) -> None:
     """Songtext als eigene, durchsichtige Videospur (RGBA, qtrle), Vorbild-Look: großes Wort in der Bildmitte,
     erscheint ganz auf einmal (mit kurzem Farb-Glitch), dahinter ein farbiges Echo, steht bis zum
     nächsten, Zeilenende blendet verschwommen aus (lange stehend vorher kurzer Farbwechsel). Schwarz auf hellem,
@@ -2430,6 +2542,7 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
 
     font_file = str(LYRIC_FONT if LYRIC_FONT.exists() else FONT_FILE)
     sched = lyric_schedule(items, total)
+    fxs = word_fx(sched, drop) if TEXT_FX else [None] * len(sched)
     # gleiche Größe für alle Wörter; nur Wörter, die nicht in 90 % der Breite passen, werden kleiner
     texts = [printable(x["txt"], font_file) for x in sched]
     fonts: dict[int, "ImageFont.FreeTypeFont"] = {}
@@ -2452,7 +2565,8 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
             fill, glow = EMPH_FILL, (255, 190, 0, 150)
         else:
             fill, glow = ((17, 17, 17), (255, 255, 255, 80)) if dark else ((255, 255, 255), (0, 0, 0, 170))
-        style = {"t": t, "font": font, "fill": fill, "glow": glow, "echo": ECHO_COLS[len(words) % len(ECHO_COLS)]}
+        style = {"t": t, "font": font, "fill": fill, "glow": glow, "echo": ECHO_COLS[len(words) % len(ECHO_COLS)],
+                 "fx": fxs[len(words)]}
         words.append((x, style, None, size))
     proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}",
                              "-r", str(fps), "-i", "-", "-c:v", "qtrle", str(path)], stdin=subprocess.PIPE)
@@ -2498,7 +2612,7 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
             split = pin < 1.0
             echo_px = round(ECHO_IN_PX * (1.0 - pin) + ECHO_PX * pin) if split else ECHO_PX
             fill = st["fill"]
-            if x["fade"] and x["end"] - x["a"] >= FLICKER[0] + FLICKER[1] + FADE_OUT_S and \
+            if x["fade"] and not st.get("fx") and x["end"] - x["a"] >= FLICKER[0] + FLICKER[1] + FADE_OUT_S and \
                     FLICKER[0] <= tau < FLICKER[0] + FLICKER[1]:  # Zeilenende steht lange: kurzer Farbwechsel
                 fill = ECHO_COLS[int((tau - FLICKER[0]) / 0.07) % len(ECHO_COLS)]
             alpha = min(1.0, max(0.0, tau / FADE_IN_S))
@@ -2507,10 +2621,23 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
                 out = min(1.0, max(0.0, (x["end"] - t) / FADE_OUT_S))
                 alpha = min(alpha, out)
                 blur = round((1.0 - out) * BLUR_OUT_PX, 1)  # verschwommen auflösen (Vorbild)
-            key = (id(st), scale, echo_px, split, fill, round(alpha, 2), blur)
+            fx = st.get("fx")
+            dur = x["end"] - x["a"]
+            if fx == "zoom":  # eigener Ablauf: Zoom herein, grau, dann rot (kein Farb-Glitch, kein Einblenden)
+                alpha = min(1.0, max(0.0, (x["end"] - t) / FADE_OUT_S)) if x["fade"] else 1.0
+                stage = round(tau, 3) if tau < ZOOM_S else int(tau >= ZOOM_S + ZOOM_RED_S)
+            elif fx == "echo":
+                stage = tuple(round((tau - POP_S - k * ECHO_EVERY) / ECHO_LIFE, 2)
+                              for k in range(ECHO_MAX)
+                              if POP_S + k * ECHO_EVERY <= dur - 0.15
+                              and 0.0 <= (tau - POP_S - k * ECHO_EVERY) / ECHO_LIFE < 1.0)
+            else:
+                stage = None
+            key = (id(st), scale, echo_px, split, fill, round(alpha, 2), blur, stage)
             if key not in cache:
-                fr = _word_frame(st["t"], st["font"], width, height, fill, st["glow"], st["echo"], echo_px, split,
-                                 scale)
+                fr = (_fx_frame(st, fx, tau, dur, width, height, fill, echo_px, split) if fx else
+                      _word_frame(st["t"], st["font"], width, height, fill, st["glow"], st["echo"], echo_px, split,
+                                  scale))
                 if blur > 0:
                     fr = fr.filter(ImageFilter.GaussianBlur(blur))
                 if alpha < 1.0:
@@ -2526,6 +2653,142 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
         proc.wait()
     if proc.returncode:
         raise RuntimeError("Songtext-Spur: Kodieren fehlgeschlagen")
+
+
+SUB_FONT = Path(__file__).parent / "static" / "fonts" / "LibreBaskerville-Bold.ttf"  # Serifen-Untertitel (OFL)
+SUB_PX = 50          # Schriftgröße der Untertitel (zu lange Zeilen: zwei Reihen, dann kleiner bis SUB_MIN_PX)
+SUB_MIN_PX = 34
+SUB_FAST_S = 0.32    # Zeile, deren Wörter schneller kommen: Untertitel statt großer Wörter (die nur aufblitzen würden)
+SUB_MIN_WORDS = 4
+SUB_HOLD_S = 0.7     # nach dem letzten Wort bleibt die Zeile so lange (höchstens bis zur nächsten Zeile)
+SUB_FADE_S = 0.15
+SUB_TYPE_S = 0.2     # das gerade gesungene Wort baut sich in dieser Zeit Buchstabe für Buchstabe auf
+SUB_H = 190          # Höhe der Untertitel-Spur
+
+
+def sub_lines(flat: list[dict], walls: list[dict], drop: float | None) -> tuple[list[dict], list[dict]]:
+    """Schnelle Zeilen im Text-Teil (vor dem Drop) als kleine Untertitel-Zeile statt großer Wörter: dort stünde jedes
+    große Wort kürzer als SUB_FAST_S. Zeilenenden aus dem Songtext ("eol"). Wand-Wörter bleiben an der Wand.
+    Rückgabe (übrige flache Wörter, Untertitel [{"a", "end", "words": [(Start, Text)]}])."""
+    if drop is None or not TEXT_FX:
+        return flat, []
+    allw = sorted([dict(x, _i=i) for i, x in enumerate(flat)] + [dict(w, _i=None) for w in walls],
+                  key=lambda x: x["a"])
+    if not any(x.get("eol") for x in allw):
+        return flat, []
+    lines: list[list[dict]] = [[]]
+    for x in allw:
+        lines[-1].append(x)
+        if x.get("eol"):
+            lines.append([])
+    lines = [ln for ln in lines if ln]
+    subs, gone = [], set()
+    for k, ln in enumerate(lines):
+        if ln[-1]["a"] >= drop - 0.15:
+            continue
+        n = sum(len(x["txt"].split()) for x in ln)
+        if n < SUB_MIN_WORDS:
+            continue
+        per = (ln[-1]["a"] - ln[0]["a"]) / max(n - len(ln[-1]["txt"].split()), 1)
+        if per >= SUB_FAST_S:
+            continue
+        nxt = lines[k + 1][0]["a"] if k + 1 < len(lines) else drop
+        end = min(max(ln[-1]["b"], ln[-1]["a"] + 0.4) + SUB_HOLD_S, nxt, drop)
+        subs.append({"a": ln[0]["a"], "end": round(end, 3), "words": [(x["a"], x["txt"]) for x in ln]})
+        gone |= {x["_i"] for x in ln if x["_i"] is not None}
+    return [x for i, x in enumerate(flat) if i not in gone], subs
+
+
+def _sub_layout(words: list[str], font_file: str, width: int, height: int) -> tuple:
+    """Untertitel-Zeile: eine Reihe in SUB_PX, sonst zwei ausgewogene Reihen, sonst kleiner. Rückgabe (Schrift,
+    [(x, y) je Wort]); die Lage steht fest, damit beim Aufbauen nichts springt."""
+    from PIL import ImageFont
+
+    for size in range(SUB_PX, SUB_MIN_PX - 1, -2):
+        font = ImageFont.truetype(font_file, size)
+        asc, desc = font.getmetrics()
+        sp = font.getlength(" ")
+        opts = [[words]] + sorted(([words[:k], words[k:]] for k in range(1, len(words))),
+                                  key=lambda r: abs(sum(map(font.getlength, r[0])) - sum(map(font.getlength, r[1]))))
+        for rows in opts:
+            wd = [sum(font.getlength(w) for w in r) + sp * (len(r) - 1) for r in rows]
+            if max(wd) <= width * 0.9 and len(rows) * (asc + desc) * 1.1 <= height * 0.9:
+                rh = int((asc + desc) * 1.1)
+                y = (height - rh * len(rows)) // 2
+                pos = []
+                for r, w in zip(rows, wd):
+                    x = (width - w) / 2
+                    for t in r:
+                        pos.append((x, y))
+                        x += font.getlength(t) + sp
+                    y += rh
+                return font, pos
+    font = ImageFont.truetype(font_file, SUB_MIN_PX)
+    return font, [(width * 0.05, 0)] * len(words)
+
+
+def render_sub_track(subs: list[dict], total: float, path: Path, width: int, height: int = SUB_H,
+                     fps: int = LYRIC_FPS) -> None:
+    """Untertitel als eigene, durchsichtige Spur: weiße Serifenschrift mit dunklem Rand und Schatten; die Zeile baut
+    sich beim Singen auf (gesungene Wörter stehen, das aktuelle Buchstabe für Buchstabe), blendet weich ein und aus."""
+    import math
+
+    from PIL import Image, ImageDraw, ImageFilter
+
+    font_file = str(SUB_FONT if SUB_FONT.exists() else LYRIC_FONT)
+    lays = []
+    for sb in subs:
+        txt = [printable(w, font_file, upper=False) for _, w in sb["words"]]  # Untertitel wie gesungen geschrieben
+        lays.append((sb, txt, *_sub_layout(txt, font_file, width, height)))
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}",
+                             "-r", str(fps), "-i", "-", "-c:v", "qtrle", str(path)], stdin=subprocess.PIPE)
+    blank = Image.new("RGBA", (width, height), (0, 0, 0, 0)).tobytes()
+    cache: dict = {}
+    try:
+        for n in range(int(math.ceil(total * fps))):
+            t = n / fps
+            cur = next((lay for lay in lays if lay[0]["a"] <= t < lay[0]["end"]), None)
+            if cur is None:
+                proc.stdin.write(blank)
+                continue
+            sb, txt, font, pos = cur
+            starts = [a for a, _ in sb["words"]]
+            k = max(i for i, a in enumerate(starts) if a <= t)
+            gap = (starts[k + 1] - starts[k]) if k + 1 < len(starts) else SUB_TYPE_S
+            p = min(1.0, (t - starts[k]) / max(min(SUB_TYPE_S, gap), 0.04))
+            shown = txt[:k] + [txt[k][:max(1, int(len(txt[k]) * p + 0.999))]]
+            alpha = min(1.0, (t - sb["a"]) / SUB_FADE_S, (sb["end"] - t) / SUB_FADE_S)
+            key = (id(sb), k, len(shown[-1]), round(alpha, 2))
+            if key not in cache:
+                im = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                sh = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+                ds = ImageDraw.Draw(sh)
+                for (x, y), w in zip(pos, shown):
+                    ds.text((x, y + 3), w, font=font, fill=(0, 0, 0, 200))
+                im.alpha_composite(sh.filter(ImageFilter.GaussianBlur(4)))
+                d = ImageDraw.Draw(im)
+                for (x, y), w in zip(pos, shown):
+                    d.text((x, y), w, font=font, fill=(255, 255, 255, 255), stroke_width=2,
+                           stroke_fill=(10, 10, 10, 255))
+                if alpha < 1.0:
+                    im.putalpha(im.getchannel("A").point(lambda v, f=max(alpha, 0.0): int(v * f)))
+                cache[key] = im.tobytes()
+                if len(cache) > 300:
+                    cache.clear()
+            proc.stdin.write(cache[key])
+    finally:
+        proc.stdin.close()
+        proc.wait()
+    if proc.returncode:
+        raise RuntimeError("Untertitel-Spur: Kodieren fehlgeschlagen")
+
+
+def sub_y(lyr: dict) -> int:
+    """Obere Kante der Untertitel-Spur: im Hochformat unter dem Spielbild (dort ist nur unscharfer Hintergrund, nichts
+    vom Spiel wird verdeckt), im Querformat im unteren Bilddrittel."""
+    if lyr["out_h"] > lyr["out_w"]:
+        return min(lyr["box_y"] + lyr["box"] + 40, lyr["out_h"] - SUB_H)
+    return lyr["out_h"] - SUB_H - 70
 
 
 DARK_TEXT_LUMA = 150  # Hintergrund heller als das (0..255): schwarze Schrift
@@ -3030,8 +3293,11 @@ def _shifted(items: list[dict], sh: float, total: float) -> list[dict]:
 
 def preview_words(lyr: dict) -> list[dict]:
     """Alle Wörter mit Anzeige-Zeiten (ohne Versatz) für die Live-Vorschau im Browser: flache und Wand-Wörter."""
+    rest, subs = sub_lines(lyr["flat"], lyr["walls"], lyr.get("drop"))
     flat = [{"a": x["a"], "end": x["end"], "txt": printable(x["txt"], str(LYRIC_FONT)), "dark": x.get("dark", False),
-             "fade": x["fade"]} for x in lyric_schedule(lyr["flat"], lyr["total"])]
+             "fade": x["fade"]} for x in lyric_schedule(rest, lyr["total"])]
+    flat += [{"a": sb["a"], "end": sb["end"], "txt": " ".join(w for _, w in sb["words"]), "dark": False, "fade": True,
+              "sub": True} for sb in subs]
     walls = [{"a": w["a"], "end": w["b"], "txt": printable(w["txt"], str(LYRIC_FONT)), "dark": False, "fade": False,
               "wall": True} for w in lyr["walls"]]
     return sorted(flat + walls, key=lambda x: x["a"])
@@ -3124,21 +3390,34 @@ def apply_lyrics(base: str, lyr: dict, out: str, sh: float = 0.0, progress=None)
     walls, moved = split_walls(base, walls, lyr)
     if moved:
         flat = sorted(flat + moved, key=lambda x: x["a"])
+    # schnelle Zeilen im Text-Teil als kleine Untertitel (Vorbild), die übrigen Wörter wie bisher groß
+    flat, subs = sub_lines(flat, walls, lyr.get("drop"))
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         step = out if not walls else str(tmp / "flat.mp4")
-        if flat:
+        if flat or subs:
             y0 = lyr["y_mid"] - lyr["band"] // 2
-            track = tmp / "lyrics.mov"
-            try:  # Waffe vor dem Text (Tiefenkarte); geht das nicht, liegt der Text wie bisher oben drauf
-                masks = weapon_masks(base, lyr, flat, total, LYRIC_FPS, Path(str(out)).with_suffix(".weapon.npz"))
-            except Exception:  # noqa: BLE001
-                masks = {}
-            render_lyric_track(flat, total, track, lyr["out_w"], lyr["band"], LYRIC_FPS, masks)
-            _run(["ffmpeg", "-v", "error", "-y", "-i", base, "-i", str(track), "-filter_complex",
-                  f"[1:v]format=rgba[lt];[0:v][lt]overlay=0:{y0}:format=auto[v]", "-map", "[v]", "-map", "0:a",
-                  "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(lyr["fps"]),
-                  "-c:a", "copy", "-movflags", "+faststart", step])
+            ins, fc, last = ["-i", base], "", "0:v"
+            if flat:
+                track = tmp / "lyrics.mov"
+                try:  # Waffe vor dem Text (Tiefenkarte); geht das nicht, liegt der Text wie bisher oben drauf
+                    masks = weapon_masks(base, lyr, flat, total, LYRIC_FPS, Path(str(out)).with_suffix(".weapon.npz"))
+                except Exception:  # noqa: BLE001
+                    masks = {}
+                render_lyric_track(flat, total, track, lyr["out_w"], lyr["band"], LYRIC_FPS, masks, lyr.get("drop"))
+                ins += ["-i", str(track)]
+                fc += f"[1:v]format=rgba[lt];[{last}][lt]overlay=0:{y0}:format=auto[v1];"
+                last = "v1"
+            if subs:
+                strack = tmp / "subs.mov"
+                render_sub_track(subs, total, strack, lyr["out_w"])
+                k = len(ins) // 2
+                ins += ["-i", str(strack)]
+                fc += f"[{k}:v]format=rgba[st];[{last}][st]overlay=0:{sub_y(lyr)}:format=auto[v2];"
+                last = "v2"
+            _run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", fc + f"[{last}]null[v]", "-map", "[v]",
+                  "-map", "0:a", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+                  "-r", str(lyr["fps"]), "-c:a", "copy", "-movflags", "+faststart", step])
         else:
             import shutil
 
