@@ -1,5 +1,9 @@
 """Meme-Clip: Kill-Zeitpunkte aus Rahmen-Zählung und Schnittplan (ohne ffmpeg)."""
 
+import math
+
+import pytest
+
 from cstaktik import memeclip
 
 
@@ -772,3 +776,76 @@ def test_runs_on_beats_and_max_piece():
     acc = [(b, 1.0 if i % 4 == 0 else 0.5) for i, b in enumerate(beats)]
     pl = memeclip.plan_clean(kills, beats, acc=acc)
     assert max(sg["out"] for sg in pl["segments"][:-1]) <= memeclip.MAX_PIECE_S + 1e-6
+
+
+def test_sfx_whoosh_on_cuts_riser_only_into_drop():
+    import numpy as np
+
+    sr, beat, n = memeclip.SR_MIX, 0.5, int(8 * memeclip.SR_MIX)
+    marks = [{"o0": 2.0}, {"o0": 6.5}]
+
+    def rms(x, a, b):
+        return float(np.sqrt(np.mean(x[int(a * sr):int(b * sr)] ** 2)))
+
+    fx = memeclip.sfx_wave(marks, beat, [], n)
+    assert rms(fx, 1.0, 1.95) < 1e-6  # kein Rauschen mehr vor jedem Kill
+    assert rms(fx, 2.0, 2.2) > 0.05  # Schlag auf dem Kill
+    fx = memeclip.sfx_wave(marks, beat, [3.0], n)
+    assert rms(fx, 2.85, 3.05) > 0.05 and rms(fx, 3.3, 3.9) < 1e-6  # Whoosh am Wisch-Übergang, danach Ruhe
+    fx = memeclip.sfx_wave(marks, beat, [3.0], n, drop=5.0)
+    gap = memeclip.drop_gap(beat)
+    assert rms(fx, 4.4, 5.0 - gap - 0.01) > 0.02  # Riser in den Drop
+    assert rms(fx, 5.0, 5.3) > rms(fx, 2.0, 2.3)  # Drop-Schlag größer als ein Kill-Schlag
+
+
+def test_music_gain_short_duck_and_breath_before_drop():
+    import numpy as np
+
+    sr, n = memeclip.SR_MIX, int(6 * memeclip.SR_MIX)
+    g = memeclip.music_gain([{"o0": 1.0}], [], 6.0, n, drop=4.0, beat=0.5)
+    at = lambda t: float(g[int(t * sr)])  # noqa: E731
+    assert at(1.1) == pytest.approx(1 - memeclip.KILL_DUCK, abs=0.01)  # beim Kill leicht leiser
+    assert at(1.6) == pytest.approx(1.0, abs=0.01)  # nach 0,4 s wieder voll (vorher ~0,8 s um 60 % leiser)
+    assert at(4.0 - memeclip.drop_gap(0.5) / 2) < 0.01  # Atempause vor dem Drop
+    assert at(4.05) == pytest.approx(1.0, abs=0.01)
+    assert (g < 0.7).mean() < 0.06
+
+
+def test_punch_only_after_drop_and_filter_shape():
+    marks = [{"shot": 1.0}, {"shot": 4.02}, {"shot": 5.5}]
+    assert memeclip.punch_times(marks, 4.0) == [5.5]  # Text-Teil ruhig, Kill auf dem Drop: Drop-Puls
+    assert memeclip.punch_times(marks, None) == [1.0, 4.02, 5.5]
+    vf = memeclip.punch_vf([5.5], 4.0)
+    assert vf.count("exp(-(t-5.500)") == 2 and "exp(-(t-4.000)" in vf and vf.count("rgbashift") == 2
+    assert memeclip.punch_vf([], None) == ""
+
+
+def test_push_keeps_length_and_respects_material():
+    import re
+
+    h, v, out = 0.5, 1.8, 1.4
+    expr, need = memeclip.push_pts(h, v, out)
+    r = memeclip.PUSH_RAMP
+    assert need == pytest.approx(h + r * (1 + v) / 2 + (out - h - r) * v)
+    # Ausdruck auswerten: Quellzeit -> Videozeit, stetig und genau `out` am Ende
+    body = re.search(r"setpts='\((.*)\)/TB'", expr).group(1).replace("\\,", ",")
+
+    def T(x):
+        e = body.replace("((PTS-STARTPTS)*TB)", f"({x})")
+        e = re.sub(r"if\(", "_if(", e).replace("lte(", "_lte(")
+        return eval(e, {"_if": lambda c, a, b: a if c else b, "_lte": lambda a, b: a <= b, "sqrt": lambda v: math.sqrt(max(v, 0.0))})
+
+    assert T(0.3) == pytest.approx(0.3) and T(h) == pytest.approx(h)
+    assert T(need) == pytest.approx(out, abs=1e-3)
+    xs = [i * need / 200 for i in range(201)]
+    ts = [T(x) for x in xs]
+    assert all(b > a for a, b in zip(ts, ts[1:]))  # läuft nie rückwärts, kein Sprung
+    segs = [{"o0": 0.0, "out": 1.4, "ss": 2.0, "src": "a", "kills": [{"shot": 0.6}]},
+            {"o0": 1.4, "out": 1.2, "ss": 1.0, "src": "b", "kills": [{"shot": 2.3}]},  # Kill zu spät: kein Platz
+            {"o0": 2.6, "out": 1.5, "ss": 3.5, "src": "a", "kills": [{"shot": 3.0}]}]
+    assert memeclip.plan_push(segs, 0.0, {"a": 10.0, "b": 10.0}) == 2
+    h0, v0 = segs[0]["push"]
+    # erstes Stück darf nur bis zum Start des späteren Stücks aus demselben Clip lesen (3,5 s)
+    assert segs[0]["ss"] + memeclip.push_pts(h0, v0, segs[0]["out"])[1] <= 3.5 + 1e-3
+    assert "push" not in segs[1] and segs[2]["push"][1] == memeclip.PUSH_V
+    assert memeclip.plan_push(segs, 3.0, {"a": 10.0, "b": 10.0}) == 0  # vor dem Drop: kein Schub

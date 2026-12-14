@@ -72,6 +72,11 @@
         <label><input type="radio" name="vlen" value="abschnitt" checked><i></i><b>Song-Abschnitt</b><span>endet sauber, mehr Kills = schnellere Schnitte</span></label>
         <label><input type="radio" name="vlen" value="kills"><i></i><b>Alle Kills</b><span>so lang wie die Kills, Ende offen</span></label>
       </div>
+      <span class="lb" id="lst">Stil</span>
+      <div class="seg" role="radiogroup" aria-labelledby="lst">
+        <label><input type="radio" name="style" value="hart" checked><i></i><b>Hart</b><span>nach dem Drop: Treffer-Puls und Tempo-Schub bei jedem Kill</span></label>
+        <label><input type="radio" name="style" value="clean"><i></i><b>Clean</b><span>nur Schnitte auf dem Beat, ohne Effekte am Kill</span></label>
+      </div>
       <small>Song-Abschnitt: Nach dem Drop läuft eine feste Zahl Takte (meist 8, etwa 16 s), die Kills teilen sich diese Zeit. Bei sehr vielen Kills fallen die schwächsten weg (unter etwa 1 s je Kill sieht man nichts mehr), bei wenigen wird der Abschnitt kürzer. Braucht mind. 3 Kill-Momente, sonst wie „Alle Kills“.</small>
       <label for="cm">Musik</label>
       <input id="cm" type="file" name="music" accept="audio/*">
@@ -117,11 +122,12 @@
   · <b>Farbe:</b> wärmer und kräftiger als die Spielaufnahme, eingestellt nach Messung an einem viralen CS2-Edit (Sättigung und Rot-Blau-Verhältnis des Spielbilds).<br>
   · <b>Einfacher Schnitt mit festen Regeln:</b> echtes Tempo (keine Zeitlupe), jede Stelle eines Clips höchstens einmal und in zeitlicher Reihenfolge, je Kill ein durchgehendes Stück (Mehrfach-Kills am Stück), Schnitte nur zwischen den Stücken auf dem Beat, der Kill-Schuss liegt auf einem Schlag. Der Killfeed-Eintrag erscheint erst, wenn er auch im Spiel erscheint.<br>
   · <b>Ein Look für alle Clips:</b> Helle und dunkle Maps werden in der Helligkeit angeglichen, die Ränder leicht abgedunkelt. Sichtbare Sprünge an Schnitten lenken ab; ohne sie wirkt das Video aus einem Guss (<a href="https://doi.org/10.3167/proj.2012.060102">Smith 2012</a>). Der Blick bleibt ohnehin meist in der Bildmitte (<a href="https://doi.org/10.1167/7.14.4">Tatler 2007</a>).<br>
-  · <b>Sound-Design:</b> Vor jedem Kill steigt ein Riser an, auf dem Kill entlädt er sich in einem tiefen Schlag. Aufbau und Entladung auf dem Schlag ist das Grundmuster von Build-up und Drop, das in Studien mit den stärksten Gefühlsmomenten beim Hören zusammenfällt (Solberg 2014, Dancecult).<br>
-  · <b>Übergänge:</b> Beginnt nach einem Kill eine neue Szene, gleitet das Bild mit einem Whoosh aus einem kurzen Zoom (ohne Unschärfe). Innerhalb einer Szene bleiben die Schnitte hart, damit der Szenenwechsel heraussticht.<br>
+  · <b>Sound-Design:</b> Ein Riser steigt über einen Takt in den Drop, kurz davor setzt die Musik für einen Moment aus, dann knallt der Drop mit einem tiefen Schlag rein. Aufbau und Entladung auf dem Schlag ist das Grundmuster von Build-up und Drop, das in Studien mit den stärksten Gefühlsmomenten beim Hören zusammenfällt (Solberg 2014, Dancecult). Jeder Kill bekommt einen kurzen tiefen Schlag, jeder Wisch-Übergang einen Whoosh. Die Musik wird beim Kill nur kurz leicht leiser, damit sie ihren Druck behält.<br>
+  · <b>Übergänge:</b> Zwischen zwei Szenen wischt das Bild mit kurzer waagrechter Unschärfe und einem Whoosh. Am Drop gibt es stattdessen einen weißen Blitz, in Schnellfeuer-Serien harte Schnitte.<br>
+  · <b>Treffer-Puls (Stil „Hart“):</b> Nach dem Drop springt das Bild auf jedem Kill-Schuss kurz näher, mit einem Helligkeits- und Farbversatz-Schlag. Nach 0,25 s ist alles vorbei, das Bild wackelt nicht. Vor dem Drop bleibt es ruhig, damit der Drop heraussticht.<br>
   · <b>Start am Drop:</b> Wer in den ersten Sekunden nichts Packendes sieht, wischt weiter. In einer Studie mit Blickmessung wurden Videos seltener abgebrochen, wenn früh starke Gefühle wie Freude oder Überraschung kamen (Teixeira, Wedel &amp; Pieters 2012, Journal of Marketing Research). Lässt du den Musikstart leer, sucht das Tool deshalb den Drop und legt den ersten Kill darauf.<br>
   · <b>Steigerung zum Höhepunkt:</b> Die Abstände zwischen den Kills werden eher kürzer, bei mehreren Clips kommt der mit den meisten Kills zuletzt. Erinnert wird vor allem der stärkste Moment und das Ende (Kahneman u. a. 1993).<br>
-  · <b>Tempo-Bogen (Velocity):</b> schnell in den Kill, Zeitlupe beim Treffer, danach beschleunigt die Szene wieder, und der Schnitt zur nächsten Szene liegt mitten in der Bewegung. Schnitte während einer Bewegung bemerken Zuschauer am wenigsten (<a href="https://doi.org/10.16910/jemr.2.2.6">Smith &amp; Henderson 2008</a>), das Video wirkt wie aus einem Fluss.<br>
+  · <b>Tempo-Schub (Stil „Hart“):</b> Der Kill läuft in echtem Tempo, kurz danach beschleunigt die Szene bis zum Schnitt (bis 1,8-fach, nur echte Bilder, keine Zeitlupe), und der Schnitt zur nächsten Szene liegt mitten in der Bewegung. Schnitte während einer Bewegung bemerken Zuschauer am wenigsten (<a href="https://doi.org/10.16910/jemr.2.2.6">Smith &amp; Henderson 2008</a>), das Video wirkt wie aus einem Fluss.<br>
   · <b>Ende auf dem Taktanfang:</b> Die Szene läuft nach dem letzten Kill in Zeitlupe weiter (kein Standbild), und das Video endet auf einem Taktanfang. Musik, die mitten im Takt abbricht, wirkt unfertig, ein Ende auf dem Taktanfang wirkt geschlossen (Huron 2006, Sweet Anticipation).<br>
   · <b>60 Bilder pro Sekunde:</b> Zeitlupe und Schwenks bleiben flüssig.<br>
   · <b>Schüsse auf dem Beat:</b> Das Tool erkennt die Schüsse im Spielton und verbiegt die Zeit so, dass jeder Schuss auf einem Achtelschlag landet, der Kill auf dem Schlag. Gleichzeitige Reize aus Bild und Ton verschmelzen im Kopf zu einem Ereignis, wenn sie nur wenige Dutzend Millisekunden auseinanderliegen (<a href="https://doi.org/10.3758/APP.72.4.871">Vroomen &amp; Keetels 2010</a>).<br>
@@ -137,6 +143,7 @@
   {% if j.music_hook and not (j.music_found and "Deezer" in j.music_found) %}<div class="st">Deezer-Hörprobe: {{ j.music_hook }}.</div>{% endif %}
   {% if j.drop %}<div class="st">Aufbau: Text-Teil (schwarz-weiß) bis Sekunde {{ j.drop|string|replace(".", ",") }}, dann Drop und Kills in Farbe, nur noch betonte Wörter.</div>{% endif %}
   {% if j.story %}<div class="st">Spannungskurve: {{ j.story }}.</div>{% endif %}
+  {% if j.music and j.style %}<div class="st">Stil: {{ "Clean" if j.style == "clean" else "Hart" }}{% if j.style != "clean" and j.pushed is not none %} · Tempo-Schub in {{ j.pushed }} {{ "Stück" if j.pushed == 1 else "Stücken" }}{% endif %}.</div>{% endif %}
   {% if j.music and j.music_auto %}<div class="st">Musik ab Sekunde {{ j.music_used|string|replace(".", ",") }}: Drop automatisch gefunden, der erste Kill liegt etwa darauf.</div>
   {% elif j.music and j.music_found %}<div class="st">Musik: {{ j.music_found }}. Anderer Start: Sekunde bei „Musik ab“ eintragen.</div>
   {% elif j.music and j.music_start_note %}<div class="st">Musik ab Anfang der Datei (Songtext/Song angegeben). Anderer Start: Sekunde bei „Musik ab“ eintragen.</div>
@@ -341,7 +348,7 @@
     var total = vs.reduce(function (a, x) { return a + x.size; }, 0) + (m ? m.size : 0);
     if (vs.some(function (x) { return !x.size; }) || (m && !m.size)) total = 0;  // Größe unbekannt: nur MB anzeigen
     sent = 0;
-    post("/clips/new", JSON.stringify({v: 4, videos: vs.map(function (x) { return x.name; }), music: m ? m.name : "", music_ss: f.music_ss.value, drop_at: f.drop_at.value, vlen: f.vlen.value, lyrics: f.lyrics.value, song: f.song.value, fmt: f.fmt.value, lyrics_shift: f.lyrics_shift.value}), true)
+    post("/clips/new", JSON.stringify({v: 4, videos: vs.map(function (x) { return x.name; }), music: m ? m.name : "", music_ss: f.music_ss.value, drop_at: f.drop_at.value, vlen: f.vlen.value, style: f.style.value, lyrics: f.lyrics.value, song: f.song.value, fmt: f.fmt.value, lyrics_shift: f.lyrics_shift.value}), true)
       .then(function (j) {
         var chain = Promise.resolve();
         vs.forEach(function (v, i) { chain = chain.then(function () { return send(j.id, "video&n=" + i, v, total); }).then(function (n) {

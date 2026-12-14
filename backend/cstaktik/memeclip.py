@@ -395,8 +395,10 @@ TARGET_LUFS = -11.0
 GAME_VOL = 0.6  # Spielton im Anlauf/Schnitt (vorher 0,3)
 SHOT_VOL = 1.15  # eingerastete Schüsse (vorher 0,85)
 KILL_VOL = 2.0  # Kill-Schuss (vorher 0,9): der Treffer soll kurz deutlich lauter sein
-KILL_DUCK = 0.6  # Musik beim Kill-Schuss um 60 % leiser (vorher 35 %)
-SHOT_DIP, SHOT_DIP_S = 0.45, 0.10  # Musik bei jedem Schuss um 45 % leiser, für etwa 0,1 s
+# Musik beim Kill-Schuss um 30 % leiser, nur 0,25 s (vorher 60 % für ~0,8 s: gemessen lag die Musik 48 % der Zeit
+# unter 70 %, sie "pumpte" bei jedem Kill und verlor den Druck)
+KILL_DUCK, KILL_DUCK_S = 0.3, 0.25
+SHOT_DIP, SHOT_DIP_S = 0.25, 0.10  # Musik bei jedem Schuss um 25 % leiser, für etwa 0,1 s (vorher 45 %)
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(OUT_FPS),
        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
 BOOM = "0.95*sin(2*PI*(48+60*exp(-t*22))*t)*exp(-t*5.5)+0.25*(random(0)*2-1)*exp(-t*60)"
@@ -1433,6 +1435,55 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
             "marks": [dict(mk, o0=mk["shot"], out=1.0, kind="hit") for sg in segs for mk in sg["kills"]]}
 
 
+PUSH_V = 1.8       # Tempo-Schub nach dem Kill: so schnell höchstens (nur echte Bilder, keine Zeitlupe/Zwischenbilder)
+PUSH_HOLD = 0.3    # so lange nach dem letzten Kill-Schuss des Stücks läuft es noch in echtem Tempo (Treffer sichtbar)
+PUSH_RAMP = 0.12   # in dieser Zeit (im fertigen Video) steigt das Tempo von 1 auf den Schub
+PUSH_MIN = 1.15    # weniger lohnt nicht (zu wenig Material im Clip): Stück bleibt in echtem Tempo
+PUSH_MIN_OUT = 0.25  # so viel Zeit muss nach dem Halten bis zum Schnitt bleiben
+
+
+def plan_push(segs: list[dict], t_drop: float | None, durs: dict) -> int:
+    """Tempo-Schub nach dem Drop: nach dem letzten Kill eines Stücks (+ PUSH_HOLD) beschleunigt das Bild bis zum
+    Schnitt, statt nach dem Kill in echtem Tempo auszulaufen. Das Stück bleibt genau gleich lang (Schnitte und
+    Kill-Schüsse bleiben auf dem Beat), es zeigt nur mehr Bewegung in derselben Zeit und läuft schnell in den
+    Wisch-Übergang. Nur so viel Schub, wie Material im Clip ist, ohne eine Stelle zu zeigen, die ein späteres Stück
+    desselben Clips zeigt. Setzt ``push`` = (hold, v) am Stück; gibt die Zahl der Stücke mit Schub zurück."""
+    n = 0
+    for i, sg in enumerate(segs):
+        sg.pop("push", None)
+        ks = [mk["shot"] - sg["o0"] for mk in sg.get("kills") or [] if mk.get("shot") is not None]
+        if not ks or (t_drop is not None and sg["o0"] < t_drop - 0.01) or sg.get("run"):
+            continue
+        h = max(ks) + PUSH_HOLD
+        lq = sg["out"] - h
+        if lq < PUSH_MIN_OUT:
+            continue
+        src = sg.get("src")
+        later = [x["ss"] for x in segs if x.get("src") == src and x["ss"] > sg["ss"] + 1e-6]
+        avail = min([durs.get(src, 1e9) - 0.05] + later) - (sg["ss"] + h)
+        r = min(PUSH_RAMP, lq)
+        v = (avail - r / 2) / (r / 2 + lq - r) if lq > r else 1.0
+        v = min(PUSH_V, v)
+        if v < PUSH_MIN:
+            continue
+        sg["push"] = (round(h, 3), round(v, 3))
+        n += 1
+    return n
+
+
+def push_pts(h: float, v: float, out: float) -> tuple[str, float]:
+    """setpts-Ausdruck (Quellzeit -> Videozeit) für den Tempo-Schub und die nötige Quell-Länge. Bis ``h`` echtes
+    Tempo, dann steigt es in PUSH_RAMP linear auf ``v`` und bleibt dort bis zum Ende (``out``)."""
+    r = min(PUSH_RAMP, out - h)
+    k = (v - 1) / r
+    sr = r * (1 + v) / 2  # Quellzeit während des Anstiegs
+    x = "((PTS-STARTPTS)*TB)"
+    y = (f"if(lte({x}\\,{h:.4f})\\,{x}\\,if(lte({x}\\,{h + sr:.4f})\\,"
+         f"{h:.4f}+(sqrt(1+{2 * k:.5f}*({x}-{h:.4f}))-1)/{k:.5f}\\,{h + r:.4f}+({x}-{h + sr:.4f})/{v:.4f}))")
+    need = h + sr + (out - h - r) * v
+    return f"settb=1/60000,setpts='({y})/TB'", need
+
+
 def _render_clip(src: str, seg: dict, out: Path, tmp: Path, font: str, b: float = 0.0) -> None:
     """Ein Stück des einfachen Schnitts: echtes Tempo, eigener Killfeed-Eintrag ab seinem Erscheinen im Spiel."""
     src = seg.get("src") or src
@@ -1442,16 +1493,21 @@ def _render_clip(src: str, seg: dict, out: Path, tmp: Path, font: str, b: float 
     if SHOW_FEED and not LANDSCAPE:
         for i, mk in enumerate(seg.get("kills") or []):
             feeds.append((_feed_png(src, mk, tmp, f"{out.stem}_{i}"), mk["feed"] - seg["o0"]))
-    fc = f"[0:v]scale={W}:{H},setpts=PTS-STARTPTS[s];{_vf('[s]', '1', 'c', b)};"
+    pts, need = "setpts=PTS-STARTPTS", L
+    if seg.get("push"):  # Tempo-Schub nach dem Kill (plan_push); Spielton blendet dort aus, die Musik trägt
+        h, v = seg["push"]
+        pts, need = push_pts(h, v, L)
+    fc = f"[0:v]scale={W}:{H},{pts}[s];{_vf('[s]', '1', 'c', b)};"
     last = "c"
     for i, (_png, at) in enumerate(feeds):
         fc += (f"[{last}][{i + 1}:v]overlay=(W-w)/2:{BOX_Y + 24}:enable='between(t,{max(at, 0):.3f},"
                f"{at + FEED_SHOW_S:.3f})'[f{i}];")
         last = f"f{i}"
-    fc += (f"[{last}]{tail}[v];[0:a]aresample=48000,asetpts=PTS-STARTPTS,volume={CLEAN_GAME_VOL},"
+    afade = f"afade=t=out:st={seg['push'][0]:.3f}:d=0.12," if seg.get("push") else ""
+    fc += (f"[{last}]{tail}[v];[0:a]aresample=48000,asetpts=PTS-STARTPTS,{afade}volume={CLEAN_GAME_VOL},"
            f"apad=whole_dur={L},atrim=0:{L}[a]")
     ins = [x for png, _ in feeds for x in ("-i", str(png))]
-    _run(["ffmpeg", "-v", "error", "-y", "-ss", str(seg["ss"]), "-t", str(L + 0.1), "-i", src, *ins,
+    _run(["ffmpeg", "-v", "error", "-y", "-ss", str(seg["ss"]), "-t", f"{need + 0.1:.3f}", "-i", src, *ins,
           "-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-t", str(L), *ENC, str(out)])
 
 
@@ -2662,6 +2718,41 @@ def whip_vf(cuts: list[float]) -> str:
     return vf
 
 
+STYLES = {"hart": "Hart: Treffer-Puls auf jedem Kill nach dem Drop", "clean": "Clean: nur Schnitte auf dem Beat"}
+KILL_PUNCH = (0.045, 0.085)  # Zoom-Puls am Kill-Schuss: +4,5 %, Abklingzeit 85 ms (nach ~0,25 s ruhig, kein Wackeln)
+DROP_PUNCH = (0.09, 0.16)    # am Drop stärker
+EXPO_PULSE = (0.08, 0.05)    # Helligkeit beim Kill kurz +0,08, Abklingzeit 50 ms
+RGB_SPLIT = ((0.045, 7), (0.10, 3))  # Farbversatz: bis 45 ms nach dem Kill 7 px, bis 100 ms 3 px (bei 1920 Breite)
+
+
+def punch_times(marks: list[dict], t_drop: float | None) -> list[float]:
+    """Kills mit Treffer-Puls: nach dem Drop (der Text-Teil davor bleibt ruhig), ohne Drop alle. Ein Kill genau auf
+    dem Drop bekommt den Drop-Puls."""
+    ks = sorted(round(mk["shot"], 3) for mk in marks if mk.get("shot") is not None)
+    if t_drop is None:
+        return ks
+    return [k for k in ks if k >= t_drop - 0.05 and abs(k - t_drop) > 0.06]
+
+
+def punch_vf(kills: list[float], t_drop: float | None) -> str:
+    """Treffer-Puls: auf dem Kill-Schuss (liegt auf dem Beat) springt das Bild 4,5 % näher und gleitet sofort
+    zurück, dazu ein kurzer Helligkeits- und Farbversatz-Schlag (rote/blaue Kante). Am Drop doppelt so stark. Alles
+    ist nach höchstens 0,25 s vorbei, das Bild wackelt nicht. Vorher passierte am Kill im Bild nichts."""
+    hits = [(k, *KILL_PUNCH) for k in kills] + ([(t_drop, *DROP_PUNCH)] if t_drop is not None else [])
+    if not hits:
+        return ""
+    k = OUT_W / 1920
+    zs = "+".join(f"{a}*exp(-(t-{c:.3f})/{tau})*gte(t\\,{c:.3f})" for c, a, tau in hits)
+    vf = (f"scale=w='2*trunc({OUT_W}*(1+{zs})/2)':h=-2:eval=frame:flags=bicubic,crop={OUT_W}:{OUT_H},")
+    ex = "+".join(f"{EXPO_PULSE[0]}*exp(-(t-{c:.3f})/{EXPO_PULSE[1]})*gte(t\\,{c:.3f})" for c, _a, _t in hits)
+    vf += f"eq=brightness='{ex}':eval=frame,"
+    for w, px in RGB_SPLIT:
+        en = "+".join(f"between(t,{c:.3f},{c + w:.3f})" for c, _a, _t in hits)
+        d = max(1, round(px * k))
+        vf += f"rgbashift=rh=-{d}:bh={d}:enable='{en}',"
+    return vf
+
+
 def sfx_expr(segs: list[dict], beat: float, cuts: list[float]) -> str:
     """Sound-Design als eine Tonspur: Riser (Rauschen + steigender Ton) in die letzten Schläge vor jedem Kill, Impact
     (tiefer Schlag) genau auf dem Kill, Whoosh an jedem Szenenwechsel. Spannung, die sich auf dem Schlag entlädt,
@@ -2753,49 +2844,90 @@ def _read_audio(path: str, ss: float | None = None, d: float | None = None):
     return a[: len(a) // 2 * 2].reshape(-1, 2).copy()
 
 
-def sfx_wave(marks: list[dict], beat: float, cuts: list[float], n: int, seed: int = 7):
-    """Wie sfx_expr, aber direkt als Samples: Riser (anschwellendes Rauschen) vor jedem Kill, Impact (tiefer
-    Schlag) auf dem Kill, Whoosh an Szenenwechseln. Mono, Länge n."""
+DROP_GAP_MAX = 0.22   # Atempause vor dem Drop (höchstens, sonst ein halber Schlag)
+DROP_RISER_MAX = 2.0  # Riser in den Drop: ein Takt, höchstens so lang (s)
+KILL_IMPACT = 0.4     # tiefer Schlag auf jedem Kill (vorher 0,6 mit Riser vor jedem Kill)
+WHOOSH = 0.5          # Whoosh an jedem Wisch-Übergang (vorher stumm)
+
+
+def drop_gap(beat: float) -> float:
+    return round(min(0.5 * beat, DROP_GAP_MAX), 3)
+
+
+def _whoosh(n: int, rng, peak: int):
+    """Rauschen, dessen Klangfarbe steigt (Tiefpass öffnet sich), anschwellend bis ``peak``, danach schnell weg."""
+    import numpy as np
+
+    x = rng.uniform(-1, 1, n)
+    cut = np.concatenate([np.linspace(0.02, 0.35, peak), np.linspace(0.35, 0.1, n - peak)])
+    y, acc = np.empty(n), 0.0
+    for i in range(n):  # Tiefpass erster Ordnung mit wandernder Grenze
+        acc += cut[i] * (x[i] - acc)
+        y[i] = acc
+    y -= np.convolve(y, np.ones(48) / 48, "same")  # Brummen weg
+    env = np.concatenate([np.linspace(0, 1, peak) ** 2, np.exp(-np.arange(n - peak) / (0.035 * SR_MIX))])
+    return y * env / (np.abs(y).max() + 1e-9)
+
+
+def sfx_wave(marks: list[dict], beat: float, cuts: list[float], n: int, seed: int = 7, drop: float | None = None):
+    """Effekt-Ton als Samples (mono, Länge n): Whoosh an jedem Wisch-Übergang (``cuts``), tiefer Schlag auf jedem
+    Kill, vor dem Drop ein Riser über einen Takt bis zur Atempause, auf dem Drop ein großer Schlag. Vorher lag vor
+    jedem Kill ein anschwellendes Rauschen: gemessen 48 % der Zeit hörbares Rauschen unter der Musik."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
     t = np.arange(n, dtype=np.float64) / SR_MIX
     out = np.zeros(n, np.float64)
-    noise = rng.uniform(-1, 1, n)
     for x in marks:
         o = x["o0"]
-        L = min(1.5 * beat, RISER_MAX, o)
-        if L > 0.3:
-            a = o - L
-            m = (t >= a) & (t < o)
-            out[m] += ((t[m] - a) / L) ** 3 * 0.30 * noise[m]
-        m = (t >= o) & (t < o + 0.5)
+        m = (t >= o) & (t < o + 0.45)
         tau = t[m] - o
-        out[m] += 0.6 * np.sin(2 * np.pi * (45 + 30 * np.exp(-tau * 30)) * tau) * np.exp(-tau * 7)
+        out[m] += KILL_IMPACT * np.sin(2 * np.pi * (45 + 30 * np.exp(-tau * 30)) * tau) * np.exp(-tau * 8)
     for c in cuts:
-        out += 0.35 * noise * np.exp(-(((t - c) / 0.05) ** 2))
+        a, b = int((c - 0.22) * SR_MIX), int((c + 0.14) * SR_MIX)
+        if a >= 0 and b <= n:
+            out[a:b] += WHOOSH * _whoosh(b - a, rng, int(0.22 * SR_MIX))
+    if drop is not None and drop > 0.5:
+        gap = drop_gap(beat)
+        end = drop - gap
+        L = min(4 * beat, DROP_RISER_MAX, end)
+        if L > 0.4:
+            m = (t >= end - L) & (t < end)
+            p = (t[m] - (end - L)) / L
+            noise = rng.uniform(-1, 1, int(m.sum()))
+            hp = noise - np.convolve(noise, np.ones(24) / 24, "same")  # helleres Rauschen
+            out[m] += 0.32 * p ** 2.5 * hp
+        m = (t >= drop) & (t < drop + 1.2)
+        tau = t[m] - drop
+        out[m] += 0.8 * np.sin(2 * np.pi * (38 + 50 * np.exp(-tau * 18)) * tau) * np.exp(-tau * 3.2)
+        out[m] += 0.25 * rng.uniform(-1, 1, int(m.sum())) * np.exp(-tau * 40)
     return out.astype(np.float32)
 
 
-def music_gain(marks: list[dict], game_shots: list[float], total: float, n: int):
-    """Lautstärke der Musik über die Zeit: beim Kill-Schuss weich abgesenkt, bei jedem Schuss kurz, am Ende aus."""
+def music_gain(marks: list[dict], game_shots: list[float], total: float, n: int, drop: float | None = None,
+               beat: float = 0.5):
+    """Lautstärke der Musik über die Zeit: beim Kill-Schuss kurz leicht abgesenkt, bei jedem Schuss kurz, vor dem
+    Drop eine kurze Pause (`drop_gap`), am Ende aus."""
     import numpy as np
 
     t = np.arange(n, dtype=np.float64) / SR_MIX
     duck = np.zeros(n)
     for x in marks:
         o = x["o0"]
-        duck += np.clip((t - (o - 0.04)) / 0.04, 0, 1) * np.clip((o + KILL_SND_S + 0.3 - t) / 0.3, 0, 1)
+        duck += np.clip((t - (o - 0.03)) / 0.03, 0, 1) * np.clip((o + KILL_DUCK_S + 0.15 - t) / 0.15, 0, 1)
     dips = np.zeros(n)
     for x in game_shots:
         dips += np.exp(-(((t - (x + 0.03)) / (SHOT_DIP_S / 2)) ** 2))
     g = np.maximum(0.25, 1 - KILL_DUCK * np.minimum(1, duck) - SHOT_DIP * np.minimum(1, dips))
+    if drop is not None and drop > 0.5:  # Atempause vor dem Drop: Musik kurz weg, dann knallt der Drop rein
+        gap = drop_gap(beat)
+        g *= 1 - np.clip((t - (drop - gap)) / 0.015, 0, 1) * np.clip((drop - t) / 0.015, 0, 1)
     g *= np.clip((total - t) / 0.12, 0, 1)  # am Ende kurz ausblenden
     return g.astype(np.float32)
 
 
 def mix_audio(files, segs: list[dict], music: str, music_ss: float, total: float, marks: list[dict],
-              game_shots: list[float], beat: float, cuts: list[float], out: Path) -> None:
+              game_shots: list[float], beat: float, cuts: list[float], out: Path, drop: float | None = None) -> None:
     """Spielton (je Segment exakt an seine Stelle, 6 ms Ein-/Ausblenden gegen Knacken) + Musik (mit Absenkung) +
     Effekte zusammenrechnen und als WAV schreiben."""
     import numpy as np
@@ -2817,8 +2949,8 @@ def mix_audio(files, segs: list[dict], music: str, music_ss: float, total: float
     mu = _read_audio(music, music_ss, total)[:n]
     mus = np.zeros((n, 2), np.float32)
     mus[: len(mu)] = mu
-    mus *= music_gain(marks, game_shots, total, n)[:, None]
-    fx = sfx_wave(marks, beat, cuts, n)[:, None] * SFX_VOL
+    mus *= music_gain(marks, game_shots, total, n, drop, beat)[:, None]
+    fx = sfx_wave(marks, beat, cuts, n, drop=drop)[:, None] * SFX_VOL
     mix = game + mus + fx
     p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR_MIX), "-ac", "2", "-i", "-",
                         "-c:a", "pcm_f32le", str(out)], input=mix.astype(np.float32).tobytes(), capture_output=True)
@@ -3105,7 +3237,8 @@ def _lyrics_debug(dbg: dict, words, sung) -> dict | None:
 
 def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float | None = None,
               words: list[str] | None = None, progress=None, song: str | None = None, fmt: str = "hoch",
-              lyrics_shift: float = 0.0, drop_at: float | None = None, length: str = "abschnitt") -> dict:
+              lyrics_shift: float = 0.0, drop_at: float | None = None, length: str = "abschnitt",
+              style: str = "hart") -> dict:
     """Beat-Edit aus einem oder mehreren Clips: Musik gibt den Takt vor, Kills fallen auf die Schläge, Songtext Wort
     für Wort. ``words``: Wörter in Reihenfolge (ein Wort je Schlag) oder "Sekunde:WORT" für feste Zeiten."""
     from cstaktik import beats as beatmod
@@ -3239,6 +3372,15 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         SUNG_NOTE = lrc_note + (f" · Erkennung: {SUNG_NOTE}" if SUNG_NOTE and SUNG_NOTE not in lrc_note else "")
     if lyrics_shift and words:  # vom Nutzer eingestellt: alle Wörter früher (−) oder später (+)
         words = shift_words(words, lyrics_shift)
+    # Drop-Stelle im fertigen Video (vor dem Rendern: der Tempo-Schub gilt erst ab dem Drop)
+    story_drop_seg = next((sg for sg in pl["segments"] if sg.get("drop")), None)
+    if STORY_DROP and CLEAN_EDIT and story_drop_seg:  # Spannungskurve: stärkster Moment beginnt auf dem Drop
+        t_drop = story_drop_seg["o0"]
+    elif STORY_DROP and CLEAN_EDIT and drop_at is not None:  # vom Nutzer: Sekunde im Song -> Schnitt davor
+        t_drop = drop_cut(drop_at - music_ss, pl["seconds"], pl["segments"])
+    else:
+        t_drop = story_drop(music, music_ss, pl["seconds"], pl["segments"]) if (STORY_DROP and CLEAN_EDIT) else None
+    pushed = plan_push(pl["segments"], t_drop, {x: duration(x) for x in srcs}) if (CLEAN_EDIT and style == "hart") else 0
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         files = [tmp / f"b{i:03d}.mp4" for i in range(len(pl["segments"]))]
@@ -3279,13 +3421,6 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         fc += "".join(f"[{i}:v]setsar=1[sv{i}];" for i in range(n))
         fc += "".join(f"[sv{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc0];"
         tcuts = [] if CLEAN_EDIT else transition_cuts(pl["segments"])  # einfacher Schnitt: kein Zoom-Übergang
-        story_drop_seg = next((sg for sg in pl["segments"] if sg.get("drop")), None)
-        if STORY_DROP and CLEAN_EDIT and story_drop_seg:  # Spannungskurve: stärkster Moment beginnt auf dem Drop
-            t_drop = story_drop_seg["o0"]
-        elif STORY_DROP and CLEAN_EDIT and drop_at is not None:  # vom Nutzer: Sekunde im Song -> Schnitt davor
-            t_drop = drop_cut(drop_at - music_ss, total, pl["segments"])
-        else:
-            t_drop = story_drop(music, music_ss, total, pl["segments"]) if (STORY_DROP and CLEAN_EDIT) else None
         wcuts = whip_cuts(pl["segments"], t_drop) if (WHIP and CLEAN_EDIT) else []
         if t_drop:  # Text-Teil fast schwarz-weiß und etwas mehr Kontrast, am Drop kurzer Blitz, danach volle Farbe
             d0 = f"{t_drop:.3f}"
@@ -3294,7 +3429,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                      f"enable='between(t,{d0},{t_drop + DROP_FLASH_S:.3f})',")
         else:
             grade = ""
-        fc += f"[vc0]{transition_vf(tcuts)}{whip_vf(wcuts)}{grade}null[vc];"
+        punch = punch_vf(punch_times(marks, t_drop), t_drop) if (CLEAN_EDIT and style == "hart") else ""
+        fc += f"[vc0]{transition_vf(tcuts)}{whip_vf(wcuts)}{grade}{punch}null[vc];"
         lp = max(total - LOOP_S, 0)
         fc += (f"[LOOPIN]format=rgba,fade=t=in:st={lp:.3f}:d={LOOP_S}:alpha=1[lp];"
                f"[vc][lp]overlay=0:0:enable='gte(t,{lp:.3f})'[v0];")
@@ -3384,7 +3520,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         # Mischen in Python statt mit ffmpeg-Formeln: auf dem Server des Nutzers ergab die ffmpeg-Mischung Stille
         # (Spielton −16, Musik −10, Mischung −70 LUFS), vermutlich eine andere ffmpeg-Version. ffmpeg liest und
         # schreibt jetzt nur noch Dateien.
-        mix_audio(files, pl["segments"], music, music_ss, total, marks, game_shots, pl["beat"], tcuts, mix)
+        mix_audio(files, pl["segments"], music, music_ss, total, marks, game_shots, pl["beat"], tcuts + wcuts, mix,
+                  drop=t_drop)
         # Diagnose: Pegel der Teile (steht unter dem Video, bei Stille auch in der Fehlermeldung)
         global AUDIO_NOTE
         lv = {"Spielton": loudness(str(tmp / "game.wav")) if (tmp / "game.wav").exists() else None,
@@ -3416,7 +3553,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
             "story_note": (pl.get("story") or {}).get("note"),
             "lyrics_note": SUNG_NOTE, "wall": wall_stats,
             "synced_shots": sum(len(x["anchors"]) - 2 for x in pl["segments"] if x.get("anchors")),
-            "sync_measured": measured, "audio_note": AUDIO_NOTE}
+            "sync_measured": measured, "audio_note": AUDIO_NOTE, "style": style, "pushed": pushed}
 
 
 if __name__ == "__main__":

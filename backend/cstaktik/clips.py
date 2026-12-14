@@ -187,7 +187,8 @@ def render(d: Path, user: str | None = None) -> None:
                                        words=words or None, progress=prog, song=song,
                                        fmt="quer" if st.get("fmt") == "quer" else "hoch",
                                        lyrics_shift=float(st.get("lyrics_shift") or 0.0),
-                                       drop_at=drop_at, length="kills" if st.get("length") == "kills" else "abschnitt")
+                                       drop_at=drop_at, length="kills" if st.get("length") == "kills" else "abschnitt",
+                                       style="clean" if st.get("style") == "clean" else "hart")
             else:
                 r = memeclip.make(src, str(d / "out.mp4"), progress=prog)
             set_state(d, status="fertig", step=None, kills=r.get("kills_used", len(r["kills"])), seconds=r["seconds"],
@@ -196,7 +197,7 @@ def render(d: Path, user: str | None = None) -> None:
                       wall=r.get("wall"), synced=r.get("synced_shots"),
                       sync_measured=r.get("sync_measured"),
                       audio_note=r.get("audio_note"), drop=r.get("drop"), lyrics_debug=r.get("lyrics_debug"),
-                      story=r.get("story_note"))
+                      story=r.get("story_note"), pushed=r.get("pushed"))
         except ValueError as e:
             set_state(d, status="fehler", step=None, error=str(e))
         except RuntimeError as e:  # ffmpeg konnte eine Datei nicht lesen oder schneiden
