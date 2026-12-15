@@ -643,6 +643,41 @@ def _line_rematch(win: list[tuple[float, float, str]], rec: list[tuple], good: l
     return sorted(out), direct
 
 
+GAP_MATCH_LONG = 2  # so viele Wörter ab 4 Buchstaben muss eine Zeile ohne Anker in der Lücke treffen
+
+
+def _gap_rematch(win: list[tuple[float, float, str]], rec: list[tuple], good: list[tuple]) -> tuple[list[tuple], set]:
+    """Zeilen ohne Anker zwischen den Ankern davor und danach suchen: ihre Wörter in derselben Reihenfolge unter den
+    freien erkannten Wörtern dieser Lücke (höchstens LINE_MATCH_S neben LRCLIB). LRCLIB kennt nur den Zeilenanfang;
+    eine langsam gesungene Zeile liegt so weit daneben, dass die Kette sie wie einen Schnitt in der Datei behandelt und
+    weglässt (Testbank Song 00: zwei Wörter 3,6 s nach der Silben-Schätzung, von zwei Erkennungen bestätigt, Zeile
+    fehlte). Die Lücke zwischen zwei Ankern schließt andere Wiederholungen eines Refrains aus; zusätzlich mindestens
+    GAP_MATCH_LONG lange Wörter (ein einzelnes verhörtes Wort reicht nicht)."""
+    line = _lines(win)
+    bad = _collapsed(rec)
+    out = sorted(good)
+    found: set = set()
+    for ln in sorted(set(line)):
+        if any(line[g[0]] == ln for g in out):
+            continue
+        idx = [i for i in range(len(win)) if line[i] == ln]
+        words = [_norm(win[i][2].rstrip(EOL)) for i in idx]
+        lo = max((rec[g[3]][0] for g in out if g[0] < idx[0]), default=-1e9)
+        hi = min((rec[g[3]][0] for g in out if g[0] > idx[-1]), default=1e9)
+        t0, t1 = max(lo, win[idx[0]][0] - LINE_MATCH_S), min(hi, win[idx[-1]][0] + LINE_MATCH_S)
+        used = {g[3] for g in out}
+        cand = [j for j, r in enumerate(rec) if t0 < r[0] < t1 and j not in used and j not in bad and r[2]]
+        if not cand:
+            continue
+        sm = difflib.SequenceMatcher(a=words, b=[rec[j][2] for j in cand], autojunk=False)
+        pairs = [(idx[b.a + k], cand[b.b + k]) for b in sm.get_matching_blocks() for k in range(b.size)]
+        if sum(len(_norm(win[i][2].rstrip(EOL))) >= 4 for i, _ in pairs) < GAP_MATCH_LONG:
+            continue
+        found.add(ln)
+        out = sorted(out + [(i, rec[j][0] - win[i][0], rec[j][1], j) for i, j in pairs])
+    return out, found
+
+
 def _paren_flags(win: list[tuple[float, float, str]]) -> list[int]:
     """Gruppennummer (ab 1) für Wörter in Klammern (Hintergrund-Gesang, z. B. "(cannibal, cannibal)"), sonst 0."""
     out, g, inside = [], 0, False
@@ -675,6 +710,8 @@ def align_local(words: list[tuple[float, float, str]], offset: float, music_ss: 
             rec.append((parts[0], parts[-1], _norm(txt), txt.strip("-")))
     good = _anchors(win, rec)
     good, direct = _line_rematch(win, rec, good)
+    good, gap_found = _gap_rematch(win, rec, good)
+    direct |= gap_found
     # Ausreißer in der eigenen Zeile: hat eine Zeile mindestens 3 Anker, zählt keiner, der mehr als 0,35 s von ihrem
     # Median abweicht (Nutzer-Daten: "I'll" 0,5 s zu früh erkannt, "eat you up" derselben Zeile richtig)
     ln_of = _lines(win)

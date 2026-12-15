@@ -42,6 +42,17 @@ def test_features_shape_and_no_model():
     assert forced.refine_words(["0.1-0.2:you"], np.zeros(32000, np.float32)) == (["0.1-0.2:you"], 0)  # ohne Modell
 
 
+def test_refine_never_before_video_start():
+    """Testbank Song 13: Zeile am Videostart um -0,12 s verschoben, "-0.12-0.28" brachte die nächste Stufe zum
+    Absturz (im Tool fiel die ganze Feinabstimmung weg)."""
+    lp = _logp({7: 1, 12: 2})  # "better" 0,28 statt 0,40, "run" 0,48 statt 0,60: Zeile -0,12 s
+    words = ["0.00-0.40:you", "0.40-0.60:better", "0.60-0.80:run¶"]
+    out, n = forced.refine(words, lp, _Voc())
+    assert n == 2 and all(not w.startswith("-") for w in out) and out[0].startswith("0.00-")
+    out2, _ = forced.settle(out, lp, _Voc())  # nächste Stufe liest die Zeiten
+    assert len(out2) == 3
+
+
 def test_refine_needs_two_agreeing_sure_words():
     """Ein einzelnes sicheres Wort verschiebt seine Zeile nicht (Nutzer: bestätigter Anfang rutschte sonst weg)."""
     lp = _logp({30: 0})

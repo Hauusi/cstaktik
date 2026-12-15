@@ -431,6 +431,21 @@ def test_align_local_few_far_anchors_rejected():
     assert n >= 5 and words and float(words[0].split("-")[0]) < 0.1
 
 
+def test_align_local_keeps_slowly_sung_line():
+    """Testbank Song 00: LRCLIB kennt nur den Zeilenanfang, gesungen wird die Zeile 3,6 s später (vor der nächsten).
+    Die Kette behandelt das wie einen Schnitt und lässt sie weg; die Suche in der Lücke vor dem nächsten Anker findet
+    sie. Ein einzelnes langes Wort reicht nicht (Nutzer-Daten: verhörtes Wort im Refrain)."""
+    tw = [(-2.81, -2.56, "ab"), (-2.56, -2.32, "cd"), (-2.32, -1.57, "alpha"), (-1.57, -0.83, "bravo\u00b6"),
+          (2.47, 2.75, "charlie"), (2.75, 3.04, "delta"), (3.04, 3.32, "echo\u00b6"), (4.42, 5.03, "foxtrot\u00b6")]
+    tail = ["2.80-3.34:charlie", "3.34-3.56:delta", "3.56-4.02:echo", "4.54-5.06:foxtrot"]
+    words, n = lrclib.align_local(tw, 0.0, 0.0, 8.0, ["1.30-1.94:alpha", "2.16-2.80:bravo"] + tail)
+    t = {w.split(":")[1].rstrip("\u00b6"): float(w.split("-")[0]) for w in words}
+    assert n == 6 and t["alpha"] == 1.30 and t["bravo"] == 2.16 and t["charlie"] == 2.80
+    assert t["ab"] < t["cd"] < 1.30  # Zeilenanfang davor, nicht vor dem Videostart verloren
+    words, n = lrclib.align_local(tw, 0.0, 0.0, 8.0, ["2.16-2.80:bravo"] + tail)
+    assert "2.16-2.80:bravo\u00b6" not in words  # ein Wort allein: keine Zuordnung in der Lücke
+
+
 def test_refine_needs_two_real_anchors_and_never_negative():
     words = ["0.00-0.30:alpha", "0.30-0.60:ab", "0.60-0.90:cd", "2.99-3.22:echo", "3.22-3.68:bravo"]
     # erfundene Wörter passen nur auf kurze Wörter ("xab"/"cdx"), "echo" allein: keine Verschiebung

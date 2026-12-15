@@ -199,7 +199,8 @@ def refine(words: list[str], logp: np.ndarray, vocab: Vocab) -> tuple[list[str],
         prev_end = int(max(sure.values()) / FRAME) + 1
     out, last = [], -1e9
     for a, e, txt in items:  # Reihenfolge bleibt, nie zwei Wörter gleichzeitig
-        a = max(a, last + 0.05)
+        a = max(a, last + 0.05, 0.0)  # nie vor dem Videostart (Testbank Song 13: Zeile auf -0,12 s geschoben, die
+        # nächste Stufe konnte die Zeit nicht lesen, die ganze Feinabstimmung entfiel)
         out.append(f"{a:.2f}-{max(e, a + 0.1):.2f}:{txt}")
         last = a
     return out, found
@@ -412,7 +413,8 @@ def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray |
             it[1] = round(max(min(end, nxt - 0.05), it[0] + 0.1), 2)
     out, last = [], -1e9
     for a, e, txt in items:  # Reihenfolge bleibt, nie zwei Wörter gleichzeitig
-        a = max(a, last + 0.05)
+        a = max(a, last + 0.05, 0.0)  # nie vor dem Videostart (Testbank Song 13: Zeile auf -0,12 s geschoben, die
+        # nächste Stufe konnte die Zeit nicht lesen, die ganze Feinabstimmung entfiel)
         out.append(f"{a:.2f}-{max(e, a + 0.1):.2f}:{txt}")
         last = a
     return out, moved
@@ -501,7 +503,8 @@ def confirm(words: list[str], logp: np.ndarray, vocab: Vocab, sung: list[str] | 
             last = new
     out, last = [], -1e9
     for a, e, txt in items:
-        a = max(a, last + 0.05)
+        a = max(a, last + 0.05, 0.0)  # nie vor dem Videostart (Testbank Song 13: Zeile auf -0,12 s geschoben, die
+        # nächste Stufe konnte die Zeit nicht lesen, die ganze Feinabstimmung entfiel)
         out.append(f"{a:.2f}-{max(e, a + 0.1):.2f}:{txt}")
         last = a
     return out, moved
