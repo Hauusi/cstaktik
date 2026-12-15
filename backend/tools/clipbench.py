@@ -45,7 +45,7 @@ INTRO = 8.0       # wie preview.INTRO_S
 DROP_IN = 10.0    # Drop so weit in der Hörprobe (Zeilenanfang in der Nähe)
 
 # Grenzen: ab hier gilt ein Song als nicht bestanden (Begründung je Wert in STATUS.md, Abschnitt Testbank)
-LIMITS = {"cov": 0.75, "match": 0.6, "sync_med": 0.10, "sync_bad": 0.25, "stale": 0.8, "short": 0, "punct": 0,
+LIMITS = {"cov": 0.75, "match": 0.6, "sync_bad": 0.1, "stale": 0.8, "short": 0, "punct": 0,
           "subs": 0, "tp": -1.0, "gaps": 0}
 
 
@@ -93,7 +93,11 @@ def setup(name: str, d: Path) -> dict:
                         "anullsrc=r=44100:cl=stereo", "-i", str(pv), "-filter_complex",
                         f"[1:a]aresample=44100,aformat=channel_layouts=stereo[p];[0:a][p]concat=n=2:v=0:a=1,"
                         f"apad=whole_dur={song_len:.3f}", "-c:a", "aac", "-b:a", "256k", str(music)], check=True)
-        starts = [t for t, _ in hit["lines"] if off + DROP_IN - 1.5 <= t <= off + DROP_IN + 3.5]
+        # Drop auf einen Zeilenanfang, vor dem im Text-Teil gesungen wird (mind. 2 Zeilen in den 8 s davor). Song 3:
+        # an der festen Stelle nur Musik, der Clip hatte zu Recht keinen Text und prüfte nichts.
+        lt = [t for t, _ in hit["lines"]]
+        starts = [t for t in lt if off + INTRO + 0.5 <= t <= off + pdur - 12
+                  and sum(1 for u in lt if t - INTRO + 0.5 <= u < t - 0.5) >= 2]
         drop = min(starts, key=lambda t: abs(t - off - DROP_IN)) if starts else off + DROP_IN
         meta.update(mode="ganzer Song", offset=round(off, 2), music=str(music))
     else:  # Stelle nicht gefunden: Hörprobe selbst als Ausschnitt (der andere Weg auf dem Server)
@@ -153,15 +157,6 @@ def voice(music: str, v0: float, total: float) -> np.ndarray | None:
     return db > max(float(np.percentile(db, 95)) - 20.0, -45.0)
 
 
-def onsets(act: np.ndarray, t0: float, t1: float) -> list[float]:
-    """Gesangseinsätze nach mind. 0,16 s Stille (dort ist der Wortbeginn ohne Erkennung messbar)."""
-    out = []
-    for i in range(8, len(act)):
-        if act[i] and not act[i - 8:i].any() and act[i:i + 4].all() and t0 <= i * FR <= t1:
-            out.append(round(i * FR, 2))
-    return out
-
-
 def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     lyr = m.load_lyrics(out)
     total, drop = lyr["total"], lyr.get("drop") or lyr["total"]
@@ -187,17 +182,14 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
         # Abdeckung: Anteil der Gesangszeit im Text-Teil, in der ein großes Wort steht
         res["cov"] = round(float((act & on & pre).sum() / max((act & pre).sum(), 1)), 2) if (act & pre).sum() > 50 \
             else None
-        # Sync: Einblendung gegen Gesangseinsatz nach Stille (nächste Einblendung bis 0,5 s daneben)
-        starts = [x["a"] for x in big]
-        ds = []
-        for o in onsets(act, 0.3, drop - 0.1):
-            near = [s - o for s in starts if abs(s - o) <= 0.5]
-            if near:
-                ds.append(min(near, key=abs))
-        res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
-        res["sync_bad"] = round(sum(1 for x in ds if abs(x) > 0.15) / len(ds), 2) if len(ds) >= 3 else None
-        res["sync_n"] = len(ds)
-        res["sync"] = [round(x, 2) for x in ds]
+    # Sync: Einblendung gegen die zweite Erkennung. Deren Wortzeiten streuen um 0,1-0,3 s (Song 1: dort früher am
+    # Nutzer-Clip Bild für Bild 0-0,07 s gemessen, die Erkennung sagt bis 0,34 s), darum zählen nur grobe Fehler über
+    # 0,5 s (falsche Zeile, ganze Zeile verschoben; so sah der Nutzer-Fehler "asynchron" aus: 0,8 s). Erkannte Wörter
+    # über 1 s Länge kleben an einem Abschnittsbeginn und zählen nicht (Song 0: 0,0-1,52 s, 1,52-4,10 s).
+    ds = [toks[j][0] - ref[mp[j]][0] for j in mp if toks[j][3] == 0 and ref[mp[j]][1] - ref[mp[j]][0] <= 1.0]
+    res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
+    res["sync_bad"] = round(sum(1 for x in ds if abs(x) > 0.5) / len(ds), 2) if len(ds) >= 4 else None
+    res["sync_n"] = len(ds)
     # stehen gebliebene Wörter: im Text-Teil begonnen und noch zu sehen (auch über den Drop), während schon ein anderes,
     # nicht gezeigtes Wort gesungen wird
     stale = 0.0
@@ -211,7 +203,8 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
             stale = max(stale, x["end"] - later[0][0])
     res["stale"] = round(stale, 2)
     res["across"] = sum(1 for x in big if x["a"] < drop - 0.05 and x["end"] > drop + 0.1)  # nur Info
-    res["short"] = sum(1 for x in big if x["end"] - x["a"] < 0.2)
+    res["short"] = sum(1 for x in big if x["end"] - x["a"] < 0.15)  # unter 5 Bildern (30 fps) kaum lesbar
+    res["min_s"] = round(min((x["end"] - x["a"] for x in big), default=0), 2)
     res["punct"] = sum(1 for x in big if any(c in x["txt"] for c in ",.;:"))
     res["tp"] = m.true_peak(str(out))
     res["gaps"] = gaps(str(out), total)
@@ -226,7 +219,7 @@ def verdict(res: dict) -> list[str]:
     for k in ("cov", "match"):
         if res.get(k) is not None and res[k] < LIMITS[k]:
             bad.append(f"{k} {res[k]}")
-    for k in ("sync_med", "sync_bad", "stale"):
+    for k in ("sync_bad", "stale"):
         if res.get(k) is not None and res[k] > LIMITS[k]:
             bad.append(f"{k} {res[k]}")
     for k in ("short", "punct", "subs"):
