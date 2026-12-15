@@ -402,3 +402,55 @@ def test_fill_gaps_only_where_nothing_is_shown():
                                                 "beat¶", "Body"]
     # zu wenig am Stück (nur zwei Wörter): nichts ergänzen
     assert lrclib.fill_gaps([], ["1.00-1.20:oh", "1.30-1.60:baby"], 5.0)[1] == 0
+
+
+def test_collapsed_burst_from_prompt():
+    """Whisper gibt am Anfang Text aus der Vorgabe aus: sieben Wörter in 0,22 s (Testbank Song 23). Keins davon ist ein
+    Anker; das erste echte Wort danach (eigene Länge) bleibt."""
+    rec = [(0.00, 0.00, "aa", "aa"), (0.00, 0.02, "bb", "bb"), (0.02, 0.02, "cc", "cc"), (0.02, 0.16, "dd", "dd"),
+           (0.16, 0.16, "ee", "ee"), (0.16, 0.16, "ff", "ff"), (0.16, 0.22, "gg", "gg"), (0.22, 0.48, "hh", "hh"),
+           (0.48, 0.74, "ii", "ii"), (1.06, 1.20, "jj", "jj")]
+    bad = lrclib._collapsed(rec)
+    assert bad == set(range(7))
+    # schneller Rap (7 Wörter je Sekunde) ist kein Schwall
+    fast = [(0.14 * k, 0.14 * k + 0.12, "w", "w") for k in range(10)]
+    assert lrclib._collapsed(fast) == set()
+
+
+def test_align_local_few_far_anchors_rejected():
+    """Zwei bis vier "Anker", die den Text über 3 s verschieben: Erkennungs-Müll (Testbank Song 18: 6,6 s), kein
+    Ergebnis; LRCLIB-Zeiten bleiben."""
+    tw = [(float(k), float(k) + 0.3, w) for k, w in enumerate(["alpha", "bravo", "charlie", "delta", "echo", "foxtrot",
+                                                                 "golf", "hotel", "india", "juliet"])]
+    sung = ["0.00-0.50:echo", "0.60-1.00:foxtrot", "1.10-1.50:golf"]  # alle 4 s zu früh
+    words, n = lrclib.align_local(tw, 0.0, 0.0, 10.0, sung)
+    assert words == [] and n == 3
+    # dieselbe Verschiebung mit vielen Ankern (andere Fassung): wird übernommen
+    sung = [f"{k - 4.0:.2f}-{k - 3.7:.2f}:{w}" for k, (_, _, w) in enumerate(tw) if k >= 4]
+    words, n = lrclib.align_local(tw, 0.0, 0.0, 10.0, sung)
+    assert n >= 5 and words and float(words[0].split("-")[0]) < 0.1
+
+
+def test_refine_needs_two_real_anchors_and_never_negative():
+    words = ["0.00-0.30:alpha", "0.30-0.60:ab", "0.60-0.90:cd", "2.99-3.22:echo", "3.22-3.68:bravo"]
+    # erfundene Wörter passen nur auf kurze Wörter ("xab"/"cdx"), "echo" allein: keine Verschiebung
+    sung = ["0.00-0.76:zzz", "0.78-0.80:xab", "0.80-1.58:cdx", "1.58-3.30:echo"]
+    assert lrclib.refine(words, sung) == (words, 0)
+    # zwei echte Anker schieben weit nach vorn: Wörter ganz vor dem Videostart fallen weg statt negativer Zeiten
+    words = ["0.00-0.10:alpha", "1.00-1.30:bravo", "1.40-1.70:charlie"]
+    out, n = lrclib.refine(words, ["0.00-0.30:bravo", "0.40-0.70:charlie"])
+    assert n == 2 and all(float(x) >= 0 for w in out for x in w.split(":")[0].split("-"))
+
+
+def test_align_local_voiced_keeps_line_in_recognition_gap():
+    """Zwischen zwei Ankern 6 s ohne erkanntes Wort (ein 5 s langes "Wort" verschluckte die Zeile, Testbank Song 23):
+    mit Gesangsspur bleibt die Zeile, wo gesungen wird; ohne fiel sie als Instrumental-Pause weg."""
+    E = lrclib.EOL
+    tw = [(0.0, 0.3, "alpha"), (0.4, 0.7, "bravo"), (0.8, 1.1, "charlie" + E), (3.0, 3.3, "delta"), (3.4, 3.7, "echo"),
+          (3.8, 4.1, "foxtrot" + E), (7.0, 7.3, "golf"), (7.4, 7.7, "hotel"), (7.8, 8.1, "india" + E)]
+    sung = ["0.00-0.30:alpha", "0.40-0.70:bravo", "0.80-6.00:charlie", "7.00-7.30:golf", "7.40-7.70:hotel",
+            "7.80-8.10:india"]
+    words, _ = lrclib.align_local(tw, 0.0, 0.0, 9.0, sung)
+    assert not any("delta" in w for w in words)
+    words, _ = lrclib.align_local(tw, 0.0, 0.0, 9.0, sung, lambda t, r: 2.5 <= t <= 4.5)
+    assert any("delta" in w for w in words) and any("foxtrot" in w for w in words)

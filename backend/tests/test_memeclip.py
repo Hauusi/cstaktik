@@ -1068,3 +1068,70 @@ def test_word_hold_never_across_drop():
     assert memeclip.word_hold({"a": 4.5, "next": 5.6, "sung": 5.4}, 7.0, 5.3, 12.0) == 5.6
     # nach dem Drop: weggelassene Wörter dazwischen, Wort bleibt länger (höchstens STORY_HOLD_S)
     assert memeclip.word_hold({"a": 6.0, "next": 6.4, "sung": 6.3}, 8.0, 5.3, 12.0) == 6.4 + memeclip.STORY_HOLD_S
+
+
+def test_pre_fill_drop_lands_on_drop(monkeypatch):
+    """Aufbau-Stücke teilen sich die Zeit bis zum Drop: drei Momente vor einem frühen Drop (4,5 s). Vorher natürliche
+    Längen, das Drop-Stück kam 2 s zu spät (Testbank: Neuplanung pendelte, Bild-Drop bis 1 s neben dem hörbaren)."""
+    beats = [round(0.5 * i, 3) for i in range(120)]
+
+    def miss():
+        pl = memeclip.plan_clean(_story_kills(), beats, drop_t=4.5, pre_min=3)
+        d = next(sg for sg in pl["segments"] if sg.get("drop"))
+        return abs(d["o0"] + pl["music_shift"] - 4.5)
+
+    assert miss() < 1e-6
+    monkeypatch.setattr(memeclip, "PRE_FILL", False)
+    assert miss() > 1.0
+
+
+def test_wall_fits_until_word_is_sung():
+    # Schnitt (Wand weg) 1,9 s bevor das Wort zu Ende gesungen ist: flach statt Wand
+    assert not memeclip.wall_fits(2.30, 4.24, 2.86)
+    # Schnitt erst nach dem Gesang oder kaum davor: Wand
+    assert memeclip.wall_fits(2.30, 4.24, 2.20) and memeclip.wall_fits(2.30, 4.24, 2.40)
+    # das Wort endet ohnehin vor dem Gesang (nächstes Wort kommt): Wand reicht bis dahin
+    assert memeclip.wall_fits(2.30, 2.35, 2.86)
+    # ohne Gesangszeit (eingetippter Text): bis zum Ende der Einblendung
+    assert not memeclip.wall_fits(2.30, 3.0, None) and memeclip.wall_fits(2.90, 3.0, None)
+
+
+def test_word_list_no_flash_with_two_words_before():
+    beats = [0.5 * i for i in range(20)]
+    # zwei Wörter schon zusammen, das nächste nur 0,12 s später: sonst stünden die beiden 0,12 s (Platzhalter)
+    wl = memeclip.word_list(["0.40-0.46:aa", "0.46-0.52:bbbbbb", "0.52-0.82:cc", "0.82-1.30:dddd"], beats)
+    assert [x["txt"] for x in wl] == ["aa bbbbbb cc", "dddd"]
+    assert all(b["a"] - a["a"] >= memeclip.FLASH_S for a, b in zip(wl, wl[1:]))
+
+
+def test_voiced_at_from_vocal_track(monkeypatch):
+    import numpy as np
+
+    from cstaktik import vocals
+
+    x = np.zeros(16000 * 4, np.float32)
+    x[16000:32000] = 0.3 * np.sin(np.arange(16000) * 0.2)  # Gesang 1-2 s
+    monkeypatch.setattr(vocals, "vocals_16k", lambda *a: x)
+    f = memeclip.voiced_at("m.mp3", 0.0, 4.0)
+    assert f(1.5, 0.3) and f(2.1, 0.5) and not f(2.4, 0.5) and not f(3.5, 0.3) and not f(0.3, 0.3)
+    monkeypatch.setattr(vocals, "vocals_16k", lambda *a: None)
+    assert memeclip.voiced_at("m.mp3", 0.0, 4.0) is None
+
+
+def test_level_mix_gain_fallback_when_limiter_not_enough(tmp_path, monkeypatch):
+    """Nach den Limiter-Versuchen noch über TP_MAX: leiser um den Überschuss (fester Betrag, sicher)."""
+    import subprocess
+
+    f = tmp_path / "ton.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=1:sample_rate=48000", str(f)],
+                   check=True)
+    tps = iter([0.5, 0.3, 0.1, -1.4])
+    monkeypatch.setattr(memeclip, "true_peak", lambda p: next(tps))
+    cmds = []
+    orig = memeclip._run
+    monkeypatch.setattr(memeclip, "_run", lambda c, *a, **k: cmds.append(c) or orig(c, *a, **k))
+    out = tmp_path / "o.wav"
+    assert memeclip.level_mix(str(f), str(out)) == -1.4
+    gains = [c[c.index("-af") + 1] for c in cmds if "-af" in c and c[c.index("-af") + 1].startswith("volume=")]
+    assert gains == [f"volume={memeclip.TP_MAX - 0.1 - 0.3:.2f}dB"] and out.exists()
+    assert not list(tmp_path.glob("*.gain.wav")) and not list(tmp_path.glob("*.probe.m4a"))

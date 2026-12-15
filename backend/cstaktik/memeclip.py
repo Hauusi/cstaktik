@@ -565,6 +565,7 @@ WALL_MIN_S = 0.28  # so lange muss ein Wort an der Wand stehen können (wie MIN_
 WALL_TEXT = True  # Songtext teils auf Wände legen (wall_text.py)
 WORD_LEAD_S = 0.04  # Text minimal vor dem Gesang: späterer Text fällt eher auf als früherer
 MIN_WORD_S = 0.28  # kürzer steht ein Wort nicht lesbar im Bild
+FLASH_S = 0.15  # kürzer steht keine Einblendung (unter 5 Bildern bei 30 fps nicht lesbar)
 HELD_JOIN_S = 0.2  # vor einem gezogenen Wort: kürzer blitzt das Wort davor nur auf, es kommt mit in die Einblendung
 SHOT_SPEED, SHOT_BACK = 1.15, 1.0  # eigener Schnitt vor dem Kill: leicht schnell, etwa 1 s früher im Clip
 LOOP_S = 0.3  # Übergang am Ende zurück zum ersten Bild
@@ -953,6 +954,7 @@ SECTION_BARS = (4, 8, 16)
 PIECE_MIN, PIECE_MAX = 1.0, 2.2  # 2,6 ließ bei wenigen Kills lange Stücke mit Angle-Halten zu (Nutzer-Clip)
 DROP_ALIGN_TOL = 0.25  # so weit darf das Drop-Stück vom hörbaren Drop weg sein (sonst Musik verschieben, neu planen)
 DROP_ALIGN_TRIES = 3
+PRE_FILL = True  # Aufbau-Stücke teilen sich die Zeit bis zum Drop (plan_clean)
 PIECE_FLOOR = 0.3  # kürzer ist kein Stück, nur ein Aufblitzen (Testbank: 0,013 s und negative Längen -> Absturz)
 
 
@@ -1341,6 +1343,13 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
                     story["end"] = round(cut_at, 3)
                 target = None
         cap = (end_t - o - sum(least(x) for x in groups[gi + 1:])) if (target and gi < len(groups) - 1) else None
+        if story and PRE_FILL and drop_t is not None and gi < n_pre - 1 and cut_at is None and target is None:
+            # Aufbau füllt die Zeit bis zum Drop gleichmäßig: jedes Stück etwa gleich lang, nie so lang, dass die
+            # übrigen nicht mehr davor passen. Vorher natürliche Längen und nur das letzte Stück passte sich an: das
+            # reichte oft nicht, der Bild-Drop kam bis 1 s neben dem hörbaren (Testbank: Songs 01 und 27, die
+            # Neuplanung pendelte zwischen zu kurz und zu lang)
+            target = (drop_t - o) / (n_pre - gi)
+            cap = drop_t - o - sum(least(x) for x in groups[gi + 1:n_pre])
         if ins_fit is not None:  # eingeschobenes Aufbau-Stück: so lang, dass das letzte vor dem Drop normal passt
             cap, target = ins_fit[0], max(ins_fit[1], least(g))
             ins_fit = None
@@ -1815,8 +1824,11 @@ def word_list(words: list[str], beat_times: list[float], per_beat: int = 1) -> l
         held = x["sung"] is not None and x["sung"] - x["a"] >= 0.35  # gezogenes Wort bekommt seine eigene Einblendung
         # außer das Wort davor blitzte sonst nur auf (Testbank: 7 Einblendungen von 0,10-0,16 s, jedes Mal ein kurzes
         # Wort direkt vor einem gezogenen, bei schnellem Rap und Pop): dann beide zusammen
-        short = x["a"] - merged[-1]["a"] < (HELD_JOIN_S - 1e-6 if held else MIN_WORD_S) if merged else False
-        if short and " " not in merged[-1]["txt"] and not merged[-1].get("eol"):
+        gap = x["a"] - merged[-1]["a"] if merged else 1e9
+        short = gap < (HELD_JOIN_S - 1e-6 if held else MIN_WORD_S)
+        # sonst stünde die Einblendung davor unter FLASH_S: dann auch ein drittes Wort dazu (Testbank Song 13: zwei
+        # Wörter 0,12 s am Videostart, nicht lesbar)
+        if short and (" " not in merged[-1]["txt"] or gap < FLASH_S) and not merged[-1].get("eol"):
             merged[-1]["txt"] += " " + x["txt"]
             merged[-1]["sung"] = x["sung"] if x["sung"] is not None else merged[-1]["sung"]
             merged[-1]["eol"] = x.get("eol", False)
@@ -2087,6 +2099,43 @@ def _whisper(WhisperModel):
     raise last
 
 
+VOICE_FR = 0.02       # Raster der Gesangs-Erkennung an der Gesangsspur (s)
+VOICED_MIN_S = 0.2    # so viel Gesang im Fenster: dort wird gesungen
+
+
+def voice_activity(x):
+    """Gesang aktiv je VOICE_FR (getrennte Gesangsspur, 16 kHz): höchstens 20 dB unter dem lauten Gesang (95.
+    Perzentil) und über -45 dBFS. Misst die Stimme selbst, nicht was die Erkennung daraus macht."""
+    import numpy as np
+
+    n = int(16000 * VOICE_FR)
+    k = len(x) // n
+    if k < 10:
+        return None
+    db = 20 * np.log10(np.sqrt((x[:k * n].reshape(k, n) ** 2).mean(1)) + 1e-9)
+    return db > max(float(np.percentile(db, 95)) - 20.0, -45.0)
+
+
+def voiced_at(music: str, ss: float, d: float):
+    """``f(t, r)``: wird innerhalb ``r`` Sekunden um Videozeit ``t`` gesungen (mind. VOICED_MIN_S)? None ohne
+    Gesangsspur."""
+    try:
+        from cstaktik import vocals
+
+        x = vocals.vocals_16k(music, ss, d)
+        act = voice_activity(x) if x is not None else None
+    except Exception:  # noqa: BLE001 - ohne Gesangsspur entscheidet die Erkennung wie bisher
+        return None
+    if act is None:
+        return None
+
+    def f(t: float, r: float = 1.0) -> bool:
+        lo, hi = max(int((t - r) / VOICE_FR), 0), min(int((t + r) / VOICE_FR) + 1, len(act))
+        return hi > lo and float(act[lo:hi].sum()) * VOICE_FR >= VOICED_MIN_S
+
+    return f
+
+
 def sung_words(music: str, ss: float, d: float, hint: str | None = None) -> list[str] | None:
     """Gesungene Wörter mit Zeitpunkt aus dem Musik-Ausschnitt, als "Sekunde:WORT". Braucht die Bibliothek
     faster-whisper (läuft lokal, ohne Kosten; lädt beim ersten Mal ein Sprachmodell). Ist sie nicht installiert oder
@@ -2123,6 +2172,13 @@ def sung_words(music: str, ss: float, d: float, hint: str | None = None) -> list
         # Gesang über Musik: nicht beim ersten unsicheren Stück aufhören (kein Abbruch bei "keine Sprache", kein
         # Fortschreiben des vorigen Texts, das sich sonst aufhängt), gründlichere Suche
         # Eingefügter Songtext als Vorgabe: Die Erkennung sucht dann gezielt nach diesen Wörtern
+        try:  # gleiche Eingabe, gleiches Ergebnis: Rückfall auf höhere Temperatur würfelt sonst (Testbank Song 18:
+            # zwei Läufe, einmal brauchbarer Text, einmal Müll)
+            import ctranslate2
+
+            ctranslate2.set_random_seed(0)
+        except Exception:  # noqa: BLE001
+            pass
         segs, _info = model.transcribe(audio, word_timestamps=True, beam_size=5, vad_filter=False,
                                        condition_on_previous_text=False, no_speech_threshold=0.95,
                                        log_prob_threshold=-2.5, compression_ratio_threshold=3.0,
@@ -2922,6 +2978,18 @@ def lyric_band() -> int:
     return 420 if LANDSCAPE else 380
 
 
+WALL_CUT_TOL = 0.15  # so viel früher als der Gesang darf ein Wand-Wort mit dem Schnitt verschwinden (unter 5 Bildern)
+
+
+def wall_fits(wb: float, b: float, sung: float | None) -> bool:
+    """Wand-Wort: die Wand verschwindet mit dem nächsten Schnitt (``wb``). Nur an die Wand, wenn die Szene reicht,
+    bis das Wort zu Ende gesungen ist (oder seine Einblendung ``b`` ohnehin endet); sonst flach, das steht über den
+    Schnitt hinweg. Vorher war der Bildschirm bis 1,5 s leer, während das Wort noch gesungen wurde (Testbank: 12 Wörter
+    in 10 Songs, Song 15 "Diamonds" 1,9 s, Song 23 1,5 s)."""
+    need = min(sung, b) if sung is not None else b
+    return wb >= need - WALL_CUT_TOL
+
+
 def one_scene(a: float, b: float, cuts: list[float]) -> tuple[float, float]:
     """Zeitfenster [a, b] bis zum ersten Schnitt kürzen: das Wort beginnt immer, wenn es gesungen wird. Vorher galt
     das längste Stück; Nutzer-Clip 2026-12-15: "'CAUSE" gesungen bei 4,04 s, Schnitt bei 4,22 s, an der Wand erst ab
@@ -3229,6 +3297,17 @@ def level_mix(mix: str, out: str, tries: int = 3) -> float | None:
         if tp is None or tp <= TP_MAX:
             break
         limit -= tp - TP_MAX + 0.2
+    for _ in range(2):
+        # Limiter allein kam nicht hin (Testbank Song 07: fertig −0,5 dBTP): leiser um den Überschuss. Eine feste
+        # Verstärkung verschiebt die Spitzen nach der Kodierung um denselben Betrag, anders als der Limiter.
+        if tp is None or tp <= TP_MAX:
+            break
+        quiet = str(out) + ".gain.wav"
+        _run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-af", f"volume={TP_MAX - tp - 0.3:.2f}dB",
+              "-c:a", "pcm_f32le", quiet])
+        Path(quiet).replace(out)
+        _run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-c:a", "aac", "-b:a", AUDIO_RATE, probe])
+        tp = true_peak(probe)
     Path(probe).unlink(missing_ok=True)
     return tp
 
@@ -3793,7 +3872,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 # LRCLIB-Version (eine Verschiebung für alles ließ den Anfang weg, Nutzer-Video "Heartbeat")
                 dbg["lrclib"] = [f"{a - off - music_ss:.2f}:{w}" for a, _, w in tw
                                  if -2 <= a - off - music_ss <= pl["seconds"] + 2]
-                local, n_fit = lrclib.align_local(tw, off, music_ss, pl["seconds"], sung)
+                local, n_fit = lrclib.align_local(tw, off, music_ss, pl["seconds"], sung,
+                                                  voiced_at(music, music_ss, pl["seconds"]))
                 if local:
                     words = local
                     why += f", Zeilen abschnittsweise über {n_fit} erkannte Wörter auf den Gesang gelegt"
@@ -3955,7 +4035,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                     png = tmp / f"wall{j:02d}.png"
                     word_png(txt, png, j, str(LYRIC_FONT) if LYRIC_FONT.exists() else font, wall=True)
                     wa, wb = one_scene(a, b, cuts)
-                    ok = wall_on and wb - wa >= WALL_MIN_S and png_aspect(png) <= WALL_MAX_ASPECT
+                    ok = wall_on and wb - wa >= WALL_MIN_S and png_aspect(png) <= WALL_MAX_ASPECT and \
+                        wall_fits(wb, b, wd.get("sung"))
                     wall_words.append({"a": wa if ok else a, "b": wb if ok else b, "png": str(png), "cuts": [],
                                        "txt": txt, "j": j, "eol": wd.get("eol", False), "stop": wd["next"],
                                        "sung": wd.get("sung"), "group": g, "rank": r, "need": need,
@@ -3971,7 +4052,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 # Wand-Wort bleibt in einer Szene: Liegt ein Schnitt im Zeitfenster, nur das längere Stück zeigen.
                 # Vorher suchte es nach dem Schnitt eine neue Wand: wirkte wie dasselbe Wort doppelt (Nutzer).
                 wa, wb = one_scene(a, b, cuts) if wanted else (a, b)
-                if wall_on and wb - wa >= WALL_MIN_S and wanted and png_aspect(png) <= WALL_MAX_ASPECT:
+                if wall_on and wb - wa >= WALL_MIN_S and wanted and png_aspect(png) <= WALL_MAX_ASPECT and \
+                        wall_fits(wb, b, wd.get("sung")):
                     wall_words.append({"a": wa, "b": wb, "png": str(png), "cuts": [], "txt": txt, "j": j,
                                        "eol": wd.get("eol", False), "stop": wd["next"], "sung": wd.get("sung")})
                     shown += 1

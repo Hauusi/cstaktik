@@ -45,7 +45,7 @@ INTRO = 8.0       # wie preview.INTRO_S
 DROP_IN = 10.0    # Drop so weit in der Hörprobe (Zeilenanfang in der Nähe)
 
 # Grenzen: ab hier gilt ein Song als nicht bestanden (Begründung je Wert in STATUS.md, Abschnitt Testbank)
-LIMITS = {"cov": 0.75, "match": 0.6, "sync_bad": 0.1, "stale": 0.8, "short": 0, "punct": 0,
+LIMITS = {"cov": 0.75, "match": 0.9, "sync_bad": 0.1, "stale": 0.8, "short": 0, "punct": 0,
           "subs": 0, "tp": -1.0, "gaps": 0, "drop_off": 0.25}
 
 
@@ -169,6 +169,24 @@ def _silent(music: str, t: float) -> bool:
     return len(x) == 0 or 20 * np.log10(float(np.sqrt((x ** 2).mean())) + 1e-9) < -50.0
 
 
+def _env(path: str, ss: float, d: float) -> np.ndarray:
+    """Pegel je 20 ms (dB) ab ``ss``."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{ss:.3f}", "-t", f"{d:.3f}", "-i", path, "-vn", "-ac", "1",
+                          "-ar", "16000", "-f", "f32le", "-"], capture_output=True).stdout
+    x = np.frombuffer(raw, np.float32)
+    k = len(x) // 320
+    return 20 * np.log10(np.sqrt((x[:k * 320].reshape(k, 320) ** 2).mean(1)) + 1e-9)
+
+
+def _dips(env: np.ndarray, t: float) -> bool:
+    """Bricht der Song selbst bei ``t`` ein (wie ``gaps``: 25 dB unter dem Umfeld von 1 s)?"""
+    i = int(round(t / 0.02))
+    if not 0 <= i < len(env):
+        return False
+    lo, hi = max(0, i - 25), min(len(env), i + 25)
+    return float(env[max(0, i - 2):i + 4].min()) < max(-45.0, float(np.median(env[lo:hi])) - 25.0)
+
+
 FR = 0.02  # Raster der Gesangs-Messung (s)
 
 
@@ -186,28 +204,76 @@ def voice(music: str, v0: float, total: float) -> np.ndarray | None:
     return db > max(float(np.percentile(db, 95)) - 20.0, -45.0)
 
 
+def _cached_ref(meta: dict, out: Path, v0: float, total: float) -> tuple[list, np.ndarray | None]:
+    """Zweite Erkennung und Gesangsspur je Ausschnitt nur einmal rechnen (hängen nur von Song und Stelle ab)."""
+    cp = out.parent / "ref.json"
+    key = [meta["music"], round(v0, 3), round(total, 3)]
+    if cp.exists():
+        c = json.loads(cp.read_text())
+        if c.get("key") == key:
+            return [tuple(x) for x in c["ref"]], (np.array(c["act"], bool) if c["act"] is not None else None)
+    ref = _ref(meta["music"], v0, total)
+    act = voice(meta["music"], v0, total)
+    cp.write_text(json.dumps({"key": key, "ref": ref, "act": act.tolist() if act is not None else None}))
+    return ref, act
+
+
+def _lyric_match(meta: dict, shown: list[str], heard: list[str]) -> float | None:
+    """Steht der richtige Teil des Songs da? Ähnlichkeit (Buchstaben) zwischen gezeigtem und gehörtem Text, geteilt
+    durch die beste Ähnlichkeit irgendeines gleich langen Stücks aus dem ganzen Songtext. 1,0: kein Teil des Songs
+    passt besser zum Gehörten als der gezeigte; falscher Teil: deutlich darunter. Verhörer der zweiten Erkennung
+    (Song 25: eine Zeile als ähnlich klingende andere Wörter gehört) treffen alle Stücke
+    gleich und fallen so heraus. None ohne Songtext."""
+    import difflib
+
+    if len(shown) < 4 or len(heard) < 3:
+        return None
+    hit = lrclib.fetch(meta["query"], m.duration(meta["music"]))
+    if not hit:
+        return None
+    allw = [x for x in (lrclib._norm(w) for _, _, w in lrclib.timed_words(hit["lines"])) if x]
+    n = len(shown)
+    if len(allw) < n:
+        return None
+    h = " ".join(heard)
+
+    def sim(ws):
+        return difflib.SequenceMatcher(None, " ".join(ws), h, autojunk=False).ratio()
+
+    best = max(sim(allw[k:k + n]) for k in range(len(allw) - n + 1))
+    return round(min(sim(shown) / best, 1.0), 2) if best > 0 else None
+
+
 def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     lyr = m.load_lyrics(out)
     total, drop = lyr["total"], lyr.get("drop") or lyr["total"]
     shown = m.preview_words(lyr)
     subs = [x for x in shown if x.get("sub")]
     big = [x for x in shown if not x.get("sub")]
-    ref = _ref(meta["music"], v0, total)
+    ref, act = _cached_ref(meta, out, v0, total)
     toks = [(x["a"], lrclib._norm(t), i, k) for i, x in enumerate(big) for k, t in enumerate(x["txt"].split())]
     # Text-Treffer: gezeigte Wörter, die die zweite Erkennung in der Nähe auch hört (falscher Songteil -> niedrig);
     # deren Wortzeiten sind am Zeilenanfang unzuverlässig (kleben am Abschnittsbeginn), darum 2 s Spielraum
     mp = lrclib.fuzzy_align([(a, t) for a, t, _, _ in toks], [(a, t) for a, _, t in ref], 2.0)
     matched_ref = set(mp.values())
     pre_tok = [j for j, (a, t, _, _) in enumerate(toks) if a < drop - 0.2 and len(t) >= 2]
-    res = {"words_shown": len(big), "subs": len(subs), "ref_words": len(ref)}
-    res["match"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if len(pre_tok) >= 4 else None
-    act = voice(meta["music"], v0, total)
+    res = {"words_shown": len(big), "subs": len(subs), "ref_words": len(ref),
+           "ref_pre": sum(1 for a, _, w in ref if a < drop - 0.2 and len(w) >= 2)}
+    # alter Wert (Anteil wiedergefundener Wörter) nur als Info: Verhörer der zweiten Erkennung drückten ihn bei
+    # richtigem Text unter die Grenze (Songs 08, 15, 17, 25: Text und Zeiten stimmten, Wörter anders gehört)
+    res["heard"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if len(pre_tok) >= 4 else None
+    t_first = min((toks[j][0] for j in pre_tok), default=0.0)
+    heard = [w for a, _, w in ref if t_first - 0.5 <= a < drop - 0.2 and w]
+    res["match"] = _lyric_match(meta, [toks[j][1] for j in pre_tok], heard)
     if act is not None:
         fr = np.arange(len(act)) * FR
         on = np.zeros(len(act), bool)
         for x in big:
             on |= (fr >= x["a"]) & (fr < x["end"])
-        pre = (fr >= 0.3) & (fr < drop - 0.2)
+        # Gesang ohne Worte vor dem ersten gehörten Wort zählt nicht (Songs 00, 26: Stimm-Effekte am Anfang, weder die
+        # zweite Erkennung noch das CTC-Modell hören dort Wörter, LRCLIB hat dort keine Zeile)
+        lex0 = min((a for a, _, w in ref if w), default=0.3)
+        pre = (fr >= max(0.3, lex0 - 0.1)) & (fr < drop - 0.2)
         # Abdeckung: Anteil der Gesangszeit im Text-Teil, in der ein großes Wort steht
         res["cov"] = round(float((act & on & pre).sum() / max((act & pre).sum(), 1)), 2) if (act & pre).sum() > 50 \
             else None
@@ -215,7 +281,17 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     # Nutzer-Clip Bild für Bild 0-0,07 s gemessen, die Erkennung sagt bis 0,34 s), darum zählen nur grobe Fehler über
     # 0,5 s (falsche Zeile, ganze Zeile verschoben; so sah der Nutzer-Fehler "asynchron" aus: 0,8 s). Erkannte Wörter
     # über 1 s Länge kleben an einem Abschnittsbeginn und zählen nicht (Song 0: 0,0-1,52 s, 1,52-4,10 s).
-    ds = [toks[j][0] - ref[mp[j]][0] for j in mp if toks[j][3] == 0 and ref[mp[j]][1] - ref[mp[j]][0] <= 1.0]
+    # Erkannte Wörter bei 0,00 kleben am Ausschnittsbeginn (Song 07: ein Ruf bei 0,00 erkannt, gesungen bei 0,44 laut
+    # Gesangsspur und CTC-Modell). Bei wiederholten Wörtern (derselbe Ruf dreimal) zählt das nächste gleiche Wort, die
+    # Zuordnung allein griff dort ein späteres
+    def _sync(j):
+        a, t = toks[j][0], toks[j][1]
+        near = [y[0] for y in ref if y[0] >= 0.05 and y[1] - y[0] <= 1.0 and _like(y[2], t) and abs(y[0] - a) <= 2.0]
+        return min((a - y for y in near), key=abs) if near else None
+
+    ds = [d for d in (_sync(j) for j in mp if toks[j][3] == 0 and ref[mp[j]][0] >= 0.05) if d is not None]
+    res["sync_worst"] = [(toks[j][0], round(d, 2)) for j in mp if toks[j][3] == 0 and ref[mp[j]][0] >= 0.05
+                         for d in [_sync(j)] if d is not None and abs(d) > 0.5]
     res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
     # ein einzelner Ausreißer ist Streuung der Erkennung (Song 14: ein Wort über die Pause gezogen), erst ab zweien
     n_bad = sum(1 for x in ds if abs(x) > 0.5)
@@ -229,8 +305,17 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
             continue
         own = {toks[j][1] for j in range(len(toks)) if toks[j][2] == i}
         # eigenes Wort anders gehört (Song 7: gezeigt ein Ruf, erkannt derselbe Ruf anders geschrieben) zählt nicht
+        own_j = "".join(sorted(own, key=len)[-1:])
+
+        def split_of_own(k):  # Teil eines anders zerlegten eigenen Worts (Song 08: gezeigt eins, gehört zwei)
+            import difflib
+
+            return any(difflib.SequenceMatcher(None, ref[k2][2] + ref[k2 + 1][2], own_j).ratio() >= 0.8
+                       for k2 in (k - 1, k) if 0 <= k2 < len(ref) - 1)
+
         later = [y for k, y in enumerate(ref) if x["a"] + 0.3 <= y[0] < x["end"]
-                 and len(y[2]) >= 2 and not any(_like(y[2], o) for o in own) and k not in matched_ref]
+                 and len(y[2]) >= 2 and not any(_like(y[2], o) for o in own) and k not in matched_ref
+                 and not split_of_own(k)]
         if later:
             stale = max(stale, x["end"] - later[0][0])
     res["stale"] = round(stale, 2)
@@ -240,8 +325,10 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     # nur am Wortende (G.O.D ist ein Wort, Song 24)
     res["punct"] = sum(1 for x in big if any(t[-1] in ",.;:" for t in x["txt"].split() if t))
     res["tp"] = m.true_peak(str(out))
-    # nur Lücken, die nicht schon im Song sind (Musik dort still: kein Fehler des Werkzeugs)
-    res["gaps"] = [t for t in gaps(str(out), total) if not _silent(meta["music"], v0 + t)]
+    # nur Lücken, die nicht schon im Song sind: Musik dort still oder der Song bricht an derselben Stelle genauso ein
+    # (Songs 03, 16: Stopps im Rhythmus, Video und Song 20-ms-genau gleich, bis -66 dB)
+    song_env = _env(meta["music"], v0, total)
+    res["gaps"] = [t for t in gaps(str(out), total) if not _silent(meta["music"], v0 + t) and not _dips(song_env, t)]
     res["lufs"] = m.loudness(str(out))
     res["source"], res["note"] = r.get("lyrics_source"), (r.get("lyrics_note") or "")[:300]
     res["drop"], res["total"] = drop, total
@@ -265,7 +352,7 @@ def verdict(res: dict) -> list[str]:
         bad.append(f"gaps {res['gaps']}")
     if res.get("drop_off") is not None and abs(res["drop_off"]) > LIMITS["drop_off"]:
         bad.append(f"drop_off {res['drop_off']}")
-    if not res.get("words_shown"):
+    if not res.get("words_shown") and (res.get("ref_pre") or 0) >= 4:  # nur, wo auch Wörter gesungen werden
         bad.append("kein Text")
     return bad
 

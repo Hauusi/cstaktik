@@ -24,6 +24,7 @@ API = "https://lrclib.net/api/search"
 UA = "cstaktik-clips/1.0"
 FULL_SONG_TOL = 4.0  # Musikdatei höchstens so viel kürzer/länger als der Song: gilt als ganzer Song
 MIN_MATCH = 3
+LOCAL_WEAK_N, LOCAL_WEAK_CORR = 5, 3.0  # unter so vielen Ankern keine Verschiebung über so viele Sekunden
 EOL = "\u00b6"  # Marke am letzten Wort einer Songzeile
 EARLY_S = 0.6  # Wörter, die so kurz vor dem Videostart beginnen, werden ab Sekunde 0 gezeigt (Nutzer: erste Wörter fehlten)
 
@@ -410,10 +411,12 @@ def refine(words: list[str], sung: list[str] | None, max_shift: float = 1.5) -> 
         parts = [float(x) for x in tm.split("-")]
         rec.append((parts[0], parts[-1], _norm(txt)))
     pairs = fuzzy_align([(x[0], _norm(x[2])) for x in lw], [(r[0], r[2]) for r in rec], max_shift)
+    # kurze Wörter sind keine Anker: zwei Zweibuchstaben-Wörter passten auf erfundene Wörter (Testbank Song 18)
+    pairs = {i: j for i, j in pairs.items() if len(_norm(lw[i][2])) >= 3}
     corr: dict[int, float] = {i: rec[j][0] - lw[i][0] for i, j in pairs.items()}
     ends: dict[int, float] = {i: rec[j][1] for i, j in pairs.items() if rec[j][1] > rec[j][0]}
-    if not corr:
-        return words, 0
+    if len(corr) < 2:  # ein einzelnes wiedergefundenes Wort ist kein Beleg für eine Verschiebung (Testbank Song 18:
+        return words, 0  # ein erfundenes Wort schob den ganzen Text um 1,4 s nach vorn)
     keys = sorted(corr)
     out = []
     for i, (a, e, txt) in enumerate(lw):
@@ -429,8 +432,10 @@ def refine(words: list[str], sung: list[str] | None, max_shift: float = 1.5) -> 
             else:
                 f = (lw[i][0] - lw[lo][0]) / max(lw[hi][0] - lw[lo][0], 1e-6)
                 c = corr[lo] + (corr[hi] - corr[lo]) * f
-        e2 = ends.get(i, e + c)  # wiedergefunden: Ende aus dem Gesang (Tipp-Tempo)
-        out.append(f"{max(a + c, 0):.2f}-{max(e2, a + c + 0.1):.2f}:{txt}")
+        e2 = max(ends.get(i, e + c), a + c + 0.1)  # wiedergefunden: Ende aus dem Gesang (Tipp-Tempo)
+        if e2 <= 0.05:  # ganz vor den Videostart gerückt: weglassen (negatives Ende ließ das Rendern abstürzen,
+            continue    # Testbank Song 18: "0.00--0.15:WORT")
+        out.append(f"{max(a + c, 0):.2f}-{e2:.2f}:{txt}")
     # Reihenfolge erhalten (nie ein Wort vor seinem Vorgänger)
     fixed, last = [], 0.0
     for w in out:
@@ -512,6 +517,8 @@ LINE_STEEP = 2.5     # je Sekunde Zeilen-Verschiebung über 1 s (Nutzer-Daten "C
 JUMP_COST = 3.0      # Sprung zwischen Zeilen über 2,5 s (Datei anders geschnitten): fester Preis, lohnt ab ~4 Wörtern
 LINE_LAMBDA = 0.25   # dasselbe zwischen zwei Zeilen: LRCLIB setzt jede Zeile von Hand, jede liegt anders daneben
 COLLAPSE_S = 0.03    # erkannte Wörter mit (fast) gleicher Startzeit: Zeitstempel der Erkennung kaputt, nicht verwenden
+BURST_N, BURST_S = 4, 0.24  # so viele erkannte Wörter in so kurzer Zeit: unmöglich schnell, Zeitstempel kaputt
+BURST_KEEP_S = 0.15  # letztes Wort eines Schwalls mit mindestens dieser Länge behält seine Zeit
 REPLACE_MIN = 4      # so viele erkannte Wörter am Stück ohne passende LRCLIB-Wörter: dort steht anderer Text im Song
 
 
@@ -523,6 +530,15 @@ def _collapsed(rec: list[tuple]) -> set[int]:
         if abs(rec[j][0] - rec[j - 1][0]) < COLLAPSE_S:
             bad.add(j - 1)  # das letzte Wort der Gruppe behält seine Zeit (Nutzer-Daten: "eat" 15,78 stimmte,
             # "cannibal"/"I'll" davor nicht; "run" 0,80 stimmte, "better" davor nicht)
+    # Schwall: BURST_N Wörter in unter BURST_S (über 12 Wörter je Sekunde, schneller als jeder Rap). So gibt Whisper
+    # Text aus der Vorgabe aus, meist am Anfang (Testbank Song 23: sieben Wörter der Zeile vor dem Video in 0,22 s,
+    # als Anker zogen sie diese Zeile ins Bild; Song 18: über 60 Wörter in 0,26 s). Alle verworfen, außer das letzte
+    # hat eine echte Länge: dann beginnt dort ein Wort mit eigener Zeit (Nutzer-Daten: "eat" 15,78)
+    for j in range(len(rec) - BURST_N + 1):
+        if rec[j + BURST_N - 1][0] - rec[j][0] < BURST_S:
+            bad.update(range(j, j + BURST_N - 1))
+            if rec[j + BURST_N - 1][1] - rec[j + BURST_N - 1][0] < BURST_KEEP_S:
+                bad.add(j + BURST_N - 1)
     return bad
 
 
@@ -640,12 +656,13 @@ def _paren_flags(win: list[tuple[float, float, str]]) -> list[int]:
 
 
 def align_local(words: list[tuple[float, float, str]], offset: float, music_ss: float, total: float,
-                sung: list[str] | None) -> tuple[list[str], int]:
+                sung: list[str] | None, voiced=None) -> tuple[list[str], int]:
     """LRCLIB-Wörter auf den Gesang legen. LRCLIB liefert Text und ungefähre Zeiten, die Spracherkennung die echten
     Zeiten. Anker als beste Kette (``_anchors``), jedes Wort bekommt die Korrektur seiner Nachbarn. Hintergrund-Gesang
     in Klammern nur, wenn er auch erkannt wurde. Singt der Sänger an einer Stelle anderen Text als LRCLIB (andere
     Version, Nutzer: "Can you buy me a book" statt "(I'll eat you up)"), steht dort der erkannte Text.
-    Rückgabe (Wörter "a-e:WORT" im Video, Zahl der Anker). Unter MIN_MATCH Ankern: ([], n)."""
+    Rückgabe (Wörter "a-e:WORT" im Video, Zahl der Anker). Unter MIN_MATCH Ankern: ([], n). ``voiced(t, r)``:
+    wird innerhalb ``r`` Sekunden um ``t`` gesungen (Gesangsspur); ohne: geschätzt aus den erkannten Wörtern."""
     if not sung:
         return [], 0
     base = offset + music_ss
@@ -682,6 +699,11 @@ def align_local(words: list[tuple[float, float, str]], offset: float, music_ss: 
     good = [g for g in good if g[3] not in outliers]
     if len(good) < MIN_MATCH:
         return [], len(good)
+    if len(good) < LOCAL_WEAK_N and float(np.median([abs(g[1]) for g in good])) > LOCAL_WEAK_CORR:
+        # wenige Anker, die den Text weit verschieben: eher Erkennungs-Müll als eine andere Fassung (die fängt
+        # ``vote_offset`` über den ganzen Song ab). Testbank Song 18: Whisper gab Text aus der Vorgabe aus, zwei
+        # "Anker" schoben die Zeilen um 6,6 s; LRCLIB lag dort richtig.
+        return [], len(good)
     idx = [g[0] for g in good]
     corr = {g[0]: g[1] for g in good}
     ends = {g[0]: g[2] for g in good}
@@ -692,7 +714,11 @@ def align_local(words: list[tuple[float, float, str]], offset: float, music_ss: 
     bad = _collapsed(rec)
     rec_t = np.array([r[0] for r in rec])
 
-    def speech_near(t: float, r: float = 1.0) -> bool:  # gibt es dort überhaupt erkannten Gesang?
+    def speech_near(t: float, r: float = 1.0) -> bool:  # wird dort überhaupt gesungen?
+        # mit Gesangsspur: deren Pegel entscheidet. Die erkannten Wörter haben Lücken (Testbank Song 23: ein 5 s
+        # langes Wort verschluckte eine ganze Zeile, die galt dann als Instrumental-Pause und fehlte im Video)
+        if voiced is not None:
+            return voiced(t, r)
         return bool(len(rec_t)) and float(np.min(np.abs(rec_t - t))) <= r
 
     placed = []  # (Start, Ende, Text, Anker?)
