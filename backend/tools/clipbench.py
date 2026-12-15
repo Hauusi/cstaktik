@@ -46,7 +46,7 @@ DROP_IN = 10.0    # Drop so weit in der Hörprobe (Zeilenanfang in der Nähe)
 
 # Grenzen: ab hier gilt ein Song als nicht bestanden (Begründung je Wert in STATUS.md, Abschnitt Testbank)
 LIMITS = {"cov": 0.75, "match": 0.6, "sync_bad": 0.1, "stale": 0.8, "short": 0, "punct": 0,
-          "subs": 0, "tp": -1.0, "gaps": 0}
+          "subs": 0, "tp": -1.0, "gaps": 0, "drop_off": 0.25}
 
 
 def _get(url: str, timeout: float = 15.0) -> bytes:
@@ -63,11 +63,30 @@ def deezer(q: str) -> dict | None:
     return None
 
 
+DROP_V = 2  # Fassung der Drop-Wahl (zwischengespeicherte Songs werden bei Änderung neu gewählt)
+
+
+def choose_drop(hit: dict, off: float, pdur: float) -> float:
+    """Drop auf einen Zeilenanfang, vor dem im Text-Teil gesungen wird (mind. 2 Zeilen in den 8 s davor; Song 3: an
+    der festen Stelle nur Musik, der Clip hatte zu Recht keinen Text und prüfte nichts), mit Abstand zum Ende der
+    Hörprobe (danach ist die Datei stumm; Song 16: Lücke bei 6,98 s war das Probe-Ende)."""
+    lt = [t for t, _ in hit["lines"]]
+    starts = [t for t in lt if off + INTRO + 0.5 <= t <= off + pdur - 8
+              and sum(1 for u in lt if t - INTRO + 0.5 <= u < t - 0.5) >= 2]
+    return min(starts, key=lambda t: abs(t - off - DROP_IN)) if starts else off + DROP_IN
+
+
 def setup(name: str, d: Path) -> dict:
     """Hörprobe holen, Stelle im Song bestimmen, Musikdatei in Songlänge bauen. Ergebnis wird zwischengespeichert."""
     meta_p = d / "meta.json"
     if meta_p.exists():
-        return json.loads(meta_p.read_text())
+        meta = json.loads(meta_p.read_text())
+        if meta.get("drop_v") != DROP_V and meta.get("mode") == "ganzer Song":  # Drop-Wahl geändert: nur sie neu
+            hit = lrclib.fetch(meta["query"], meta["deezer_s"])
+            drop = choose_drop(hit, meta["offset"], meta["preview_s"])
+            meta.update(drop_at=round(drop, 3), music_ss=round(drop - INTRO, 3), drop_v=DROP_V)
+            meta_p.write_text(json.dumps(meta, indent=1))
+        return meta
     d.mkdir(parents=True, exist_ok=True)
     dz = deezer(name)
     if not dz:
@@ -93,17 +112,12 @@ def setup(name: str, d: Path) -> dict:
                         "anullsrc=r=44100:cl=stereo", "-i", str(pv), "-filter_complex",
                         f"[1:a]aresample=44100,aformat=channel_layouts=stereo[p];[0:a][p]concat=n=2:v=0:a=1,"
                         f"apad=whole_dur={song_len:.3f}", "-c:a", "aac", "-b:a", "256k", str(music)], check=True)
-        # Drop auf einen Zeilenanfang, vor dem im Text-Teil gesungen wird (mind. 2 Zeilen in den 8 s davor). Song 3:
-        # an der festen Stelle nur Musik, der Clip hatte zu Recht keinen Text und prüfte nichts.
-        lt = [t for t, _ in hit["lines"]]
-        starts = [t for t in lt if off + INTRO + 0.5 <= t <= off + pdur - 12
-                  and sum(1 for u in lt if t - INTRO + 0.5 <= u < t - 0.5) >= 2]
-        drop = min(starts, key=lambda t: abs(t - off - DROP_IN)) if starts else off + DROP_IN
+        drop = choose_drop(hit, off, pdur)
         meta.update(mode="ganzer Song", offset=round(off, 2), music=str(music))
     else:  # Stelle nicht gefunden: Hörprobe selbst als Ausschnitt (der andere Weg auf dem Server)
         drop = DROP_IN
         meta.update(mode="Ausschnitt", offset=None, music=str(pv))
-    meta.update(drop_at=round(drop, 3), music_ss=round(drop - INTRO, 3))
+    meta.update(drop_at=round(drop, 3), music_ss=round(drop - INTRO, 3), drop_v=DROP_V)
     meta_p.write_text(json.dumps(meta, indent=1))
     return meta
 
@@ -138,6 +152,21 @@ def gaps(path: str, total: float) -> list[float]:
         if run == 3:
             out.append(round(t - 0.04, 2))
     return out
+
+
+def _like(a: str, b: str) -> bool:
+    """Gleiches Wort, anders geschrieben oder gehört (ähnlich genug)."""
+    import difflib
+
+    return a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.6
+
+
+def _silent(music: str, t: float) -> bool:
+    """Ist der Song selbst an Stelle ``t`` (s in der Datei) still (unter −50 dB über 0,2 s)?"""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(t - 0.05, 0):.3f}", "-t", "0.2", "-i", music, "-vn",
+                          "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True).stdout
+    x = np.frombuffer(raw, np.float32)
+    return len(x) == 0 or 20 * np.log10(float(np.sqrt((x ** 2).mean())) + 1e-9) < -50.0
 
 
 FR = 0.02  # Raster der Gesangs-Messung (s)
@@ -188,7 +217,9 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     # über 1 s Länge kleben an einem Abschnittsbeginn und zählen nicht (Song 0: 0,0-1,52 s, 1,52-4,10 s).
     ds = [toks[j][0] - ref[mp[j]][0] for j in mp if toks[j][3] == 0 and ref[mp[j]][1] - ref[mp[j]][0] <= 1.0]
     res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
-    res["sync_bad"] = round(sum(1 for x in ds if abs(x) > 0.5) / len(ds), 2) if len(ds) >= 4 else None
+    # ein einzelner Ausreißer ist Streuung der Erkennung (Song 14: ein Wort über die Pause gezogen), erst ab zweien
+    n_bad = sum(1 for x in ds if abs(x) > 0.5)
+    res["sync_bad"] = (round(n_bad / len(ds), 2) if n_bad >= 2 else 0.0) if len(ds) >= 4 else None
     res["sync_n"] = len(ds)
     # stehen gebliebene Wörter: im Text-Teil begonnen und noch zu sehen (auch über den Drop), während schon ein anderes,
     # nicht gezeigtes Wort gesungen wird
@@ -197,17 +228,20 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
         if x["a"] >= drop - 0.2:
             continue
         own = {toks[j][1] for j in range(len(toks)) if toks[j][2] == i}
+        # eigenes Wort anders gehört (Song 7: gezeigt ein Ruf, erkannt derselbe Ruf anders geschrieben) zählt nicht
         later = [y for k, y in enumerate(ref) if x["a"] + 0.3 <= y[0] < x["end"]
-                 and len(y[2]) >= 2 and y[2] not in own and k not in matched_ref]
+                 and len(y[2]) >= 2 and not any(_like(y[2], o) for o in own) and k not in matched_ref]
         if later:
             stale = max(stale, x["end"] - later[0][0])
     res["stale"] = round(stale, 2)
     res["across"] = sum(1 for x in big if x["a"] < drop - 0.05 and x["end"] > drop + 0.1)  # nur Info
     res["short"] = sum(1 for x in big if x["end"] - x["a"] < 0.15)  # unter 5 Bildern (30 fps) kaum lesbar
     res["min_s"] = round(min((x["end"] - x["a"] for x in big), default=0), 2)
-    res["punct"] = sum(1 for x in big if any(c in x["txt"] for c in ",.;:"))
+    # nur am Wortende (G.O.D ist ein Wort, Song 24)
+    res["punct"] = sum(1 for x in big if any(t[-1] in ",.;:" for t in x["txt"].split() if t))
     res["tp"] = m.true_peak(str(out))
-    res["gaps"] = gaps(str(out), total)
+    # nur Lücken, die nicht schon im Song sind (Musik dort still: kein Fehler des Werkzeugs)
+    res["gaps"] = [t for t in gaps(str(out), total) if not _silent(meta["music"], v0 + t)]
     res["lufs"] = m.loudness(str(out))
     res["source"], res["note"] = r.get("lyrics_source"), (r.get("lyrics_note") or "")[:300]
     res["drop"], res["total"] = drop, total
@@ -229,6 +263,8 @@ def verdict(res: dict) -> list[str]:
         bad.append(f"tp {res['tp']}")
     if res.get("gaps"):
         bad.append(f"gaps {res['gaps']}")
+    if res.get("drop_off") is not None and abs(res["drop_off"]) > LIMITS["drop_off"]:
+        bad.append(f"drop_off {res['drop_off']}")
     if not res.get("words_shown"):
         bad.append("kein Text")
     return bad
@@ -257,10 +293,15 @@ def run_song(i: int, name: str, clips: list[str], measure_only: bool) -> dict:
                             drop_at=meta["drop_at"], fmt="hoch", style="hart")
         finally:
             m.plan_clean = orig
-        r = {k: v for k, v in r.items() if k in ("lyrics_source", "lyrics_note", "words", "drop", "seconds", "bpm")}
+        r = {k: v for k, v in r.items() if k in ("lyrics_source", "lyrics_note", "words", "drop", "seconds", "bpm",
+                                                 "music_ss")}
         r["shift"], r["render_s"] = cap.get("shift", 0.0), round(time.time() - t0)
         rp.write_text(json.dumps(r, indent=1, default=str))
-    res = measure(meta, out, meta["music_ss"] + r["shift"], r)
+    # tatsächlicher Musikstart aus dem Tool (Drop-Ausrichtung verschiebt ihn), sonst wie geplant
+    v0 = r["music_ss"] if r.get("music_ss") is not None else meta["music_ss"] + r["shift"]
+    res = measure(meta, out, v0, r)
+    # Bild-Drop gegen hörbaren Drop (Videozeit): Song 26 vorher 2,5 s auseinander
+    res["drop_off"] = round(res["drop"] - (meta["drop_at"] - v0), 3) if res.get("drop") is not None else None
     res.update(mode=meta["mode"], bpm=r.get("bpm"), render_s=r.get("render_s"))
     res["fail"] = verdict(res)
     (d / "measure.json").write_text(json.dumps(res, indent=1, default=str))
@@ -285,7 +326,7 @@ def main() -> None:
             res = {"fail": [f"Fehler: {type(e).__name__}: {str(e)[:200]}"]}
         rows.append((i, name, res))
         keys = ("mode", "bpm", "words_shown", "cov", "match", "sync_med", "sync_bad", "stale", "across", "short",
-                "tp", "render_s")
+                "tp", "drop_off", "total", "render_s")
         print(f"{i:02d} {name[:28]:28s} " + " ".join(f"{k}={res.get(k)}" for k in keys)
               + ("  OK" if not res["fail"] else "  FEHLER " + "; ".join(res["fail"])), flush=True)
     ok = sum(1 for *_, r in rows if not r["fail"])

@@ -41,6 +41,26 @@ def duration(path: str) -> float:
     return float(_run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]))
 
 
+def distinct_sources(srcs: list[str]) -> list[str]:
+    """Denselben Clip nur einmal (gleicher Inhalt, auch unter anderem Namen hochgeladen). Testbank mit doppelten
+    Clips: die Kills der Kopie lagen in schon gezeigtem Material, der Plan bekam Stücke ohne Kill und mit 0 s Länge,
+    4 von 27 Songs brachen beim Rendern ab."""
+    import hashlib
+    import os
+
+    seen, out = set(), []
+    for x in srcs:
+        try:
+            with open(x, "rb") as f:
+                key = (os.path.getsize(x), hashlib.sha1(f.read(1 << 20)).hexdigest())
+        except OSError:
+            key = (x,)
+        if key not in seen:
+            seen.add(key)
+            out.append(x)
+    return out
+
+
 def _boxes(fr) -> list[tuple[int, int, int, int]]:
     """Rote Rahmen in einem Frame-Ausschnitt (x0, y0, x1, y1 im Ausschnitt).
 
@@ -545,6 +565,7 @@ WALL_MIN_S = 0.28  # so lange muss ein Wort an der Wand stehen können (wie MIN_
 WALL_TEXT = True  # Songtext teils auf Wände legen (wall_text.py)
 WORD_LEAD_S = 0.04  # Text minimal vor dem Gesang: späterer Text fällt eher auf als früherer
 MIN_WORD_S = 0.28  # kürzer steht ein Wort nicht lesbar im Bild
+HELD_JOIN_S = 0.2  # vor einem gezogenen Wort: kürzer blitzt das Wort davor nur auf, es kommt mit in die Einblendung
 SHOT_SPEED, SHOT_BACK = 1.15, 1.0  # eigener Schnitt vor dem Kill: leicht schnell, etwa 1 s früher im Clip
 LOOP_S = 0.3  # Übergang am Ende zurück zum ersten Bild
 # Keine künstliche Bewegungsunschärfe mehr: bei schnellen Mausbewegungen lagen drei Bilder sichtbar übereinander
@@ -930,6 +951,9 @@ LENGTHS = {"abschnitt": "passend zum Song-Abschnitt (Standard)", "kills": "so la
 SECTION_S = 16.0
 SECTION_BARS = (4, 8, 16)
 PIECE_MIN, PIECE_MAX = 1.0, 2.2  # 2,6 ließ bei wenigen Kills lange Stücke mit Angle-Halten zu (Nutzer-Clip)
+DROP_ALIGN_TOL = 0.25  # so weit darf das Drop-Stück vom hörbaren Drop weg sein (sonst Musik verschieben, neu planen)
+DROP_ALIGN_TRIES = 3
+PIECE_FLOOR = 0.3  # kürzer ist kein Stück, nur ein Aufblitzen (Testbank: 0,013 s und negative Längen -> Absturz)
 
 
 def _gscore(g: list[dict]) -> float:
@@ -966,11 +990,13 @@ def story_length(kills: list[dict], shot_times: dict | None = None) -> float:
 INTRO_ACTIVE = 0.3        # Einstieg nur mit Bewegung: mind. 30 % der Zeit dreht sich die Kamera (kein Angle-Halten)
 
 
-def story_order(groups: list[list[dict]], drop_t: float | None, o0: float, cams: dict | None = None) -> dict | None:
+def story_order(groups: list[list[dict]], drop_t: float | None, o0: float, cams: dict | None = None,
+                pre_min: int = 0) -> dict | None:
     """Reihenfolge als Geschichte. ``drop_t``: Drop in der Musik (s, wie die Schläge), ``o0``: Videobeginn.
     Rückgabe {"order": Gruppen-Indizes, "n_pre": wie viele vor dem Drop, "intro": (Clip, Ende im Clip, Länge) oder
     None, "final": letzter ist das Finale, "skipped": weggelassene} oder None, wenn eine Kurve keinen Sinn macht
-    (zu wenig Momente, kein Drop, oder vor dem Drop wäre nichts zu zeigen)."""
+    (zu wenig Momente, kein Drop, oder vor dem Drop wäre nichts zu zeigen). ``pre_min``: so viele Momente mindestens
+    vor den Drop (Neuplanung mit späterem Musikstart, `make_beat`)."""
     if not STORY or drop_t is None or len(groups) < STORY_MIN_GROUPS or drop_t - o0 < INTRO_MIN:
         return None
     src = [g[0].get("src") for g in groups]
@@ -1012,7 +1038,7 @@ def story_order(groups: list[list[dict]], drop_t: float | None, o0: float, cams:
     # Aufbau mit den schwächsten ersten Momenten anderer Clips auffüllen, wenn Einstieg + Clip-Vorlauf nicht reichen
     room = min(calm.get(ix, 0.0), INTRO_MAX) if ix else 0.0
     build = []
-    while need - est_pre - sum(_gest(groups[i]) for i in build) > room + 0.5:
+    while need - est_pre - sum(_gest(groups[i]) for i in build) > room + 0.5 or len(build) + len(pre) < pre_min:
         heads = [q[0] for x, q in queues.items() if q and q[0] != fin and x != src[b]]
         if not heads:
             break
@@ -1022,7 +1048,7 @@ def story_order(groups: list[list[dict]], drop_t: float | None, o0: float, cams:
         queues[src[h]].pop(0)
     est = est_pre + sum(_gest(groups[i]) for i in build)
     # zu viel vor dem Drop: älteste Momente aus dem Clip des Drops weglassen (Einstieg soll ruhig bleiben)
-    while pre and est > need - (INTRO_MIN if ix else 0.0) + 0.5:
+    while pre and est > need - (INTRO_MIN if ix else 0.0) + 0.5 and len(build) + len(pre) > pre_min:
         i = pre.pop(0)
         skipped.append(i)
         est -= _gest(groups[i])
@@ -1077,7 +1103,8 @@ def section_end(drop_t: float, beat: float, n_moments: int, music_end: float) ->
 
 def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | None = None,
                acc: list[tuple[float, float]] | None = None, runs: list[list[float]] | None = None,
-               drop_t: float | None = None, section: bool = False, cams: dict | None = None) -> dict:
+               drop_t: float | None = None, section: bool = False, cams: dict | None = None,
+               pre_min: int = 0) -> dict:
     """Einfacher Schnitt mit festen Regeln (Nutzer: Zeitlupe/Vor- und Zurückspringen/doppelte Szenen "to much"):
     1. nur echtes Tempo; 2. jede Stelle eines Clips höchstens einmal, in zeitlicher Reihenfolge; 3. je Kill ein
     durchgehendes Stück von CLEAN_PRE vor dem Kill-Schuss bis CLEAN_POST nach dem Killfeed-Eintrag, nahe Kills
@@ -1099,7 +1126,7 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
     groups = _group_kills(kills, shot_times)
     segs, o, used, prev_end = [], beat_times[0], 0, {}
     first_beat = beat_times[0]
-    story = story_order(groups, drop_t, first_beat, cams)
+    story = story_order(groups, drop_t, first_beat, cams, pre_min)
     n_pre, final = 0, False
     end_t = None
 
@@ -1380,6 +1407,8 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
             if reserve and not is_drop:
                 continue
             break
+        if L < PIECE_FLOOR or (cut_at is None and start > g[0]["ks"] + KILL_PRE + 1e-6):
+            continue  # Splitter oder Kill schon vorbei (Material gezeigt): auslassen, nächstes Stück beginnt hier
         marks = [{"shot": round(o + (k["ks"] + KILL_PRE - start), 3), "feed": round(o + (k["t"] - start), 3),
                   "box": k["box"], "feed_at": round(min(k["t"] + 0.2, dur - 0.05), 3)} for k in g]
         sg = {"kind": "clip", "ss": round(start, 3), "d": round(L, 3), "out": round(L, 3), "o0": round(o, 3),
@@ -1784,8 +1813,10 @@ def word_list(words: list[str], beat_times: list[float], per_beat: int = 1) -> l
     merged: list[dict] = []
     for x in out:
         held = x["sung"] is not None and x["sung"] - x["a"] >= 0.35  # gezogenes Wort bekommt seine eigene Einblendung
-        if (merged and not held and x["a"] - merged[-1]["a"] < MIN_WORD_S and " " not in merged[-1]["txt"]
-                and not merged[-1].get("eol")):
+        # außer das Wort davor blitzte sonst nur auf (Testbank: 7 Einblendungen von 0,10-0,16 s, jedes Mal ein kurzes
+        # Wort direkt vor einem gezogenen, bei schnellem Rap und Pop): dann beide zusammen
+        short = x["a"] - merged[-1]["a"] < (HELD_JOIN_S - 1e-6 if held else MIN_WORD_S) if merged else False
+        if short and " " not in merged[-1]["txt"] and not merged[-1].get("eol"):
             merged[-1]["txt"] += " " + x["txt"]
             merged[-1]["sung"] = x["sung"] if x["sung"] is not None else merged[-1]["sung"]
             merged[-1]["eol"] = x.get("eol", False)
@@ -1803,6 +1834,18 @@ def word_list(words: list[str], beat_times: list[float], per_beat: int = 1) -> l
 def word_times(words: list[str], beat_times: list[float], per_beat: int = 1) -> list[tuple[float, float, str]]:
     """Wie word_list, nur (Start, Ende, Text)."""
     return [(x["a"], x["b"], x["txt"]) for x in word_list(words, beat_times, per_beat)]
+
+
+def word_hold(wd: dict, next_kept: float, t_drop: float | None, text_end: float) -> float:
+    """Bis wann ein gezeigtes Wort stehen darf (``next``). Weggelassene Wörter dazwischen: es bleibt länger stehen, bis
+    zum nächsten gezeigten, höchstens STORY_HOLD_S über das nächste gesungene hinaus. Vor dem Drop nie über
+    weggelassene Wörter: das letzte Wort stand sonst bis 1,8 s über den Drop, während schon die nächste Zeile gesungen
+    wurde (Testbank: 4 von 27 Songs, Nutzer-Clip 152004). Endet sein Gesang vor dem Drop, geht es mit dem Drop."""
+    nxt, a = wd["next"], wd["a"]
+    hold = max(nxt, min(next_kept, nxt + STORY_HOLD_S))
+    if t_drop and a < t_drop:
+        hold = nxt if (wd.get("sung") or a) >= t_drop - 0.05 else min(nxt, t_drop)
+    return min(hold, text_end)
 
 
 STORY_HOLD_S = 1.2  # nach dem ersten Kill: ein Schlüsselwort bleibt so viel länger als bis zum nächsten gesungenen Wort
@@ -3624,7 +3667,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
     from cstaktik import beats as beatmod
 
     set_layout(fmt)
-    srcs = [src] if isinstance(src, str) else list(src)
+    srcs = distinct_sources([src] if isinstance(src, str) else list(src))
     kills = detect_all(srcs)
     # Peak-End-Regel: Erinnert werden vor allem Höhepunkt und Ende. Der Clip mit den meisten Kills kommt zuletzt.
     if len(srcs) > 1:
@@ -3641,36 +3684,58 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         mots = None
     shot_times = {x: shots(x) for x in srcs}
     if CLEAN_EDIT:
-        acc = None
-        if DYNAMIC_SYNC:
-            try:
-                acc = accents(music, music_ss, music_d, bt["beats"])
-            except Exception:  # noqa: BLE001 - ohne Einsätze wie bisher aufs Raster
-                acc = None
-        runs = None
-        if DYNAMIC_SYNC:
-            try:
-                runs = runs_on_beats(melody_runs(music, music_ss, music_d), bt["beats"])
-            except Exception:  # noqa: BLE001 - ohne Melodie-Serien wie bisher
-                runs = None
-        drop_t = None  # Drop in der Musik (vor der Planung, für die Spannungskurve)
-        if STORY_DROP and STORY:
-            if drop_at is not None:
-                # nicht auf den Schlag ziehen: die Hook (Anfang der Hörprobe) lag im Nutzer-Clip genau an der
-                # Phrasengrenze; auf den Schlag gezogen schnitt die Atempause einen gehaltenen Ton mittendrin
-                # (Nutzer: "stoppt kurz die Musik", Clip 111652)
-                drop_t = drop_at - music_ss
-            else:
-                try:
-                    drop_t = story_drop(music, music_ss, story_length(kills, shot_times),
-                                        [{"o0": 0.0}] + [{"o0": t} for t in bt["beats"]])
-                except Exception:  # noqa: BLE001 - ohne Drop: der Reihe nach wie bisher
-                    drop_t = None
         try:  # Kamera-Drehung je Clip: Angle-Halten im Vor-/Nachlauf und als Einstieg vermeiden
             cams = {x: cam_motion(x) for x in srcs}
         except Exception:  # noqa: BLE001 - ohne Messung wie bisher
             cams = None
-        pl = plan_clean(kills, bt["beats"], shot_times, acc, runs, drop_t, section=length != "kills", cams=cams)
+
+        def plan_at(ss: float, bt: dict, pre_min: int = 0) -> tuple[dict, float | None, list | None]:
+            acc = None
+            if DYNAMIC_SYNC:
+                try:
+                    acc = accents(music, ss, music_d, bt["beats"])
+                except Exception:  # noqa: BLE001 - ohne Einsätze wie bisher aufs Raster
+                    acc = None
+            runs = None
+            if DYNAMIC_SYNC:
+                try:
+                    runs = runs_on_beats(melody_runs(music, ss, music_d), bt["beats"])
+                except Exception:  # noqa: BLE001 - ohne Melodie-Serien wie bisher
+                    runs = None
+            drop_t = None  # Drop in der Musik (vor der Planung, für die Spannungskurve)
+            if STORY_DROP and STORY:
+                if drop_at is not None:
+                    # nicht auf den Schlag ziehen: die Hook (Anfang der Hörprobe) lag im Nutzer-Clip genau an der
+                    # Phrasengrenze; auf den Schlag gezogen schnitt die Atempause einen gehaltenen Ton mittendrin
+                    # (Nutzer: "stoppt kurz die Musik", Clip 111652)
+                    drop_t = drop_at - ss
+                else:
+                    try:
+                        drop_t = story_drop(music, ss, story_length(kills, shot_times),
+                                            [{"o0": 0.0}] + [{"o0": t} for t in bt["beats"]])
+                    except Exception:  # noqa: BLE001 - ohne Drop: der Reihe nach wie bisher
+                        drop_t = None
+            return plan_clean(kills, bt["beats"], shot_times, acc, runs, drop_t,
+                              section=length != "kills", cams=cams, pre_min=pre_min), drop_t, acc
+
+        pl, drop_t, acc = plan_at(music_ss, bt)
+        n_pre0 = (pl.get("story") or {}).get("n_pre", 0)
+        # Reicht das Material vor dem Drop nicht bis zum Drop der Musik, begann das Drop-Stück (Farbe, Tempo-Schub,
+        # Textwechsel) bis 2,5 s vor dem hörbaren Drop (Testbank: 6 Clips, Drop-Stück bei 5,1-5,5 s, Musik-Drop bei
+        # 8 s). Dann die Musik später beginnen lassen, bis beide zusammenfallen: der Text-Teil wird kürzer, Bild und
+        # Ton bleiben gemeinsam.
+        for _ in range(DROP_ALIGN_TRIES if drop_at is not None else 0):
+            dseg = next((x for x in pl["segments"] if x.get("drop")), None)
+            if dseg is None or drop_t is None:
+                break
+            gap = drop_t - (dseg["o0"] + pl.get("music_shift", 0.0))
+            if abs(gap) <= DROP_ALIGN_TOL or music_ss + gap < 0:
+                break
+            music_ss = round(music_ss + gap, 3)
+            bt = beatmod.beats(music, music_ss, music_d)
+            # gleich viele Momente vor dem Drop wie geplant (sonst schätzt die Kurve neu, nimmt weniger davor, und der
+            # Text-Teil schrumpft mit jedem Versuch: Song 26 von 5,5 auf 3,9 s)
+            pl, drop_t, acc = plan_at(music_ss, bt, n_pre0)
         # Video beginnt am ersten Schlag: Musik ab dort, Raster entsprechend verschieben (sonst liegt alles um diesen
         # Versatz neben der hörbaren Musik)
         sh = pl.get("music_shift", 0.0)
@@ -3877,9 +3942,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 a, b, txt = wd["a"], wd["b"], wd["txt"]
                 if a >= total or not txt.strip() or j not in keep:
                     continue
-                # weggelassene Wörter dazwischen: das Wort bleibt länger stehen (bis zum nächsten gezeigten, begrenzt)
-                wd = dict(wd, next=min(max(wd["next"], min(next_kept[j], wd["next"] + STORY_HOLD_S)), text_end))
-                b = min(b, text_end)
+                wd = dict(wd, next=word_hold(wd, next_kept[j], t_drop, text_end))
+                b = min(b, wd["next"])
                 # Wand-Wort: kein Kill im Zeitfenster, mind. 3 Buchstaben. Liegt ein Schnitt im Fenster, endet das Wort
                 # an der Wand beim Schnitt (die Wand ist danach weg), sofern bis dahin genug Zeit bleibt.
                 if j in picks:  # gezogenes Wort: bleibt durch die Pause an der Wand, bis das nächste Wort kommt
@@ -3962,7 +4026,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
             "story_note": (pl.get("story") or {}).get("note"),
             "lyrics_note": SUNG_NOTE, "wall": wall_stats,
             "synced_shots": sum(len(x["anchors"]) - 2 for x in pl["segments"] if x.get("anchors")),
-            "sync_measured": measured, "audio_note": AUDIO_NOTE, "style": style, "pushed": pushed}
+            "sync_measured": measured, "audio_note": AUDIO_NOTE, "style": style, "pushed": pushed,
+            "music_ss": round(music_ss, 3)}  # tatsächlicher Musikstart (Drop-Ausrichtung kann ihn verschieben)
 
 
 if __name__ == "__main__":

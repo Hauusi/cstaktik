@@ -1016,3 +1016,55 @@ def test_text_fx_tracks_render(tmp_path):
     memeclip.render_sub_track([{"a": 0.0, "end": 0.9, "words": [(0.0, "sweet,"), (0.2, "sweet"), (0.4, "love")]}],
                               1.0, tmp_path / "s.mov", 540, fps=10)
     assert (tmp_path / "l.mov").stat().st_size > 0 and (tmp_path / "s.mov").stat().st_size > 0
+
+
+def test_distinct_sources_same_clip_once(tmp_path):
+    a, b, c = tmp_path / "a.mp4", tmp_path / "b.mp4", tmp_path / "c.mp4"
+    a.write_bytes(b"x" * 5000)
+    b.write_bytes(b"x" * 5000)  # derselbe Clip unter anderem Namen
+    c.write_bytes(b"y" * 5000)
+    assert memeclip.distinct_sources([str(a), str(b), str(c), str(a)]) == [str(a), str(c)]
+
+
+def test_plan_clean_no_piece_without_its_kill():
+    """Testbank: derselbe Clip doppelt -> Kills in schon gezeigtem Material, Stücke ohne Kill und mit 0 s Länge
+    (Absturz beim Rendern). Solche Momente fallen weg."""
+    box = (0, 0, 10, 10)
+    k = lambda t, src: {"t": t, "src": src, "dur": 20.0, "box": box}  # noqa: E731
+    kills = [k(4.0, "a"), k(8.0, "b"), k(4.0, "a"), k(8.0, "b"), k(12.0, "a")]
+    pl = memeclip.plan_clean(kills, [round(0.5 * i, 3) for i in range(80)])
+    segs = pl["segments"]
+    assert len(segs) == 3
+    for sg in segs:
+        assert sg["out"] >= memeclip.PIECE_FLOOR
+        assert sg["o0"] - 1e-6 <= sg["kills"][0]["shot"] <= sg["o0"] + sg["out"]  # der Kill ist im Stück
+
+
+def test_story_pre_min_keeps_moments_before_drop():
+    """Neuplanung mit späterem Musikstart: so viele Momente vor dem Drop wie zuerst geplant (sonst schrumpfte der
+    Text-Teil mit jedem Versuch)."""
+    beats = [round(0.5 * i, 3) for i in range(120)]
+    assert memeclip.plan_clean(_story_kills(), beats, drop_t=6.0)["story"]["n_pre"] == 1
+    pl = memeclip.plan_clean(_story_kills(), beats, drop_t=6.0, pre_min=3)
+    assert pl["story"]["n_pre"] == 3
+    drop = next(sg for sg in pl["segments"] if sg.get("drop"))
+    assert abs(drop["o0"] - 6.0) < 1e-6
+
+
+def test_word_list_short_word_joins_held_word():
+    beats = [0.5 * i for i in range(20)]
+    # Platzhalter-Wörter: kurzes Wort (0,12 s) direkt vor einem gezogenen -> eine Einblendung
+    wl = memeclip.word_list(["1.00-1.12:aa", "1.12-1.60:bbbbbb"], beats)
+    assert [x["txt"] for x in wl] == ["aa bbbbbb"] and wl[0]["sung"] == 1.6
+    # genug Zeit für das erste: gezogenes Wort bleibt allein
+    wl = memeclip.word_list(["1.00-1.40:aa", "1.40-2.00:bbbbbb"], beats)
+    assert [x["txt"] for x in wl] == ["aa", "bbbbbb"]
+
+
+def test_word_hold_never_across_drop():
+    # Gesang endet vor dem Drop, weitergesungen wird erst danach: Wort geht mit dem Drop
+    assert memeclip.word_hold({"a": 4.5, "next": 5.6, "sung": 5.0}, 7.0, 5.3, 12.0) == 5.3
+    # über den Drop gesungen: bis zum nächsten gesungenen Wort, aber nicht über weggelassene hinaus
+    assert memeclip.word_hold({"a": 4.5, "next": 5.6, "sung": 5.4}, 7.0, 5.3, 12.0) == 5.6
+    # nach dem Drop: weggelassene Wörter dazwischen, Wort bleibt länger (höchstens STORY_HOLD_S)
+    assert memeclip.word_hold({"a": 6.0, "next": 6.4, "sung": 6.3}, 8.0, 5.3, 12.0) == 6.4 + memeclip.STORY_HOLD_S

@@ -213,7 +213,9 @@ def render(d: Path, user: str | None = None) -> None:
                       wall=r.get("wall"), synced=r.get("synced_shots"),
                       sync_measured=r.get("sync_measured"),
                       audio_note=r.get("audio_note"), drop=r.get("drop"), lyrics_debug=r.get("lyrics_debug"),
-                      story=r.get("story_note"), pushed=r.get("pushed"))
+                      story=r.get("story_note"), pushed=r.get("pushed"),
+                      # tatsächlicher Musikstart (Drop-Ausrichtung kann ihn nach hinten schieben)
+                      **({"music_used": round(r["music_ss"], 2)} if r.get("music_ss") is not None else {}))
         except ValueError as e:
             set_state(d, status="fehler", step=None, error=str(e))
         except RuntimeError as e:  # ffmpeg konnte eine Datei nicht lesen oder schneiden
