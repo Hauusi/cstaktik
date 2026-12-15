@@ -1848,6 +1848,12 @@ def word_times(words: list[str], beat_times: list[float], per_beat: int = 1) -> 
     return [(x["a"], x["b"], x["txt"]) for x in word_list(words, beat_times, per_beat)]
 
 
+def visible_keep(wl: list[dict], keep: set, text_end: float) -> set:
+    """Gezeigte Wörter ohne die, die vor dem Videoende unter FLASH_S stünden: so ein Wort blitzt nur auf (Testbank
+    Song 10: letztes Wort 0,07 s vor dem Ende). Das Wort davor bleibt dann bis zum Ende stehen."""
+    return {j for j in keep if wl[j]["a"] < text_end - FLASH_S}
+
+
 def word_hold(wd: dict, next_kept: float, t_drop: float | None, text_end: float) -> float:
     """Bis wann ein gezeigtes Wort stehen darf (``next``). Weggelassene Wörter dazwischen: es bleibt länger stehen, bis
     zum nächsten gezeigten, höchstens STORY_HOLD_S über das nächste gesungene hinaus. Vor dem Drop nie über
@@ -4016,6 +4022,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
             else:
                 keep = story_keep(wl, first_kill)
                 picks = wall_picks(wl) & keep
+            keep = visible_keep(wl, keep, text_end)
             kept = sorted(keep)
             next_kept = {j: (wl[kept[i + 1]]["a"] if i + 1 < len(kept) else text_end) for i, j in enumerate(kept)}
             for j, wd in enumerate(wl):

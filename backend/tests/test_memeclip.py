@@ -1096,6 +1096,15 @@ def test_wall_fits_until_word_is_sung():
     assert not memeclip.wall_fits(2.30, 3.0, None) and memeclip.wall_fits(2.90, 3.0, None)
 
 
+def test_visible_keep_drops_word_flashing_at_video_end():
+    wl = [{"a": 8.36, "txt": "aaaa"}, {"a": 9.83, "txt": "bbb"}]
+    # 0,07 s vor dem Ende: nur ein Aufblitzen, weg; das Wort davor bleibt bis zum Ende
+    assert memeclip.visible_keep(wl, {0, 1}, 9.9) == {0}
+    assert memeclip.word_hold({"a": 8.36, "next": 9.83}, 9.9, None, 9.9) == 9.9
+    # genug Zeit bis zum Ende: bleibt
+    assert memeclip.visible_keep(wl, {0, 1}, 10.2) == {0, 1}
+
+
 def test_word_list_no_flash_with_two_words_before():
     beats = [0.5 * i for i in range(20)]
     # zwei Wörter schon zusammen, das nächste nur 0,12 s später: sonst stünden die beiden 0,12 s (Platzhalter)
