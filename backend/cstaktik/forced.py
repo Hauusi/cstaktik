@@ -338,9 +338,13 @@ def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray |
     new = {}
     for k, i in enumerate(order):
         if abs(d_of[i]) > SETTLE_FAR_S:
-            # nur zwischen zwei sicheren Nachbarn, die beide nicht weit springen (am Rand fehlt die Begrenzung)
+            # nur zwischen zwei sicheren Nachbarn, die beide nicht weit springen. Erstes Wort des Texts: der Videostart
+            # begrenzt links, wenn dort gesungen wird (Testbank Song 21: erstes Wort bei 1,44 s gesungen, Gesangsspur
+            # aktiv, Modell sicher; über den rechten Nachbarn geschätzt 2,87 s, dort Stille, das Wort fehlte vorn)
             nb = [order[m] for m in (k - 1, k + 1) if 0 <= m < len(order)]
-            if len(nb) < 2 or any(abs(d_of[j]) > SETTLE_FAR_S for j in nb):
+            edge = i == 0 and k == 0 and len(nb) == 1 and voice is not None and \
+                float(voice[min(first[i], len(voice) - 1)]) >= VOICE_DB
+            if (len(nb) < 2 and not edge) or any(abs(d_of[j]) > SETTLE_FAR_S for j in nb):
                 continue
         new[i] = first[i] * FRAME
     # wahrscheinliche Wörter (Ausschlag schwächer, z. B. Anfang eines gehaltenen Tons): zwischen zwei übernommenen

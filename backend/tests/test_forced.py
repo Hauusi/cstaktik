@@ -53,6 +53,29 @@ def test_refine_never_before_video_start():
     assert len(out2) == 3
 
 
+class _VocEdge:
+    blank = 3
+
+    def encode(self, w):
+        return {"aa": [0], "bbbb": [1], "cccc": [2]}.get(w.rstrip(forced.EOL).lower(), [])
+
+
+def test_settle_first_word_may_jump_back_to_video_start_side():
+    """Testbank Song 21: erstes Wort bei 1,44 s gesungen (Modell sicher, Gesangsspur aktiv), über den rechten
+    Nachbarn auf 2,87 s geschätzt (dort Stille). Der Videostart begrenzt links: das Wort springt nach vorn."""
+    lp = _logp({36: 0, 78: 0, 84: 1, 126: 0, 132: 1, 144: 2}, n=170)
+    words = ["2.87-3.13:aa", "3.12-3.33:aa", "3.36-4.04:bbbb", "5.04-5.40:aa", "5.28-5.74:bbbb", "5.76-6.32:cccc"]
+    voice = np.full(170, -30.0)
+    for a, b in ((35, 55), (77, 100), (125, 160)):
+        voice[a:b] = 0.0
+    out, n = forced.settle(words, lp, _VocEdge(), voice)
+    assert out[0].startswith("1.44-") and out[1].startswith("3.12-")
+    # dort Stille in der Gesangsspur: kein Sprung
+    voice[30:60] = -30.0
+    out, n = forced.settle(words, lp, _VocEdge(), voice)
+    assert out[0].startswith("2.87-")
+
+
 def test_refine_needs_two_agreeing_sure_words():
     """Ein einzelnes sicheres Wort verschiebt seine Zeile nicht (Nutzer: bestätigter Anfang rutschte sonst weg)."""
     lp = _logp({30: 0})
