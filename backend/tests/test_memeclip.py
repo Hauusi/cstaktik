@@ -949,7 +949,34 @@ def _fl(a, t, eol=False, b=None):
     return {"a": a, "b": b if b is not None else a + 0.2, "txt": t, "eol": eol}
 
 
-def test_sub_lines_only_fast_lines_before_drop():
+def test_fast_lines_stay_big_words_by_default():
+    """Nutzer-Clip 2026-12-15 (schneller Song): Text-Teil 0-4,5 s nur als kleine Zeile unten. Schnelle Zeilen bleiben
+    große Wörter (wie bei langsamen Songs), keine Untertitel."""
+    flat = [_fl(0.0, "w1"), _fl(0.16, "w2"), _fl(0.44, "w3"), _fl(0.72, "w4"), _fl(1.04, "w5", True)]
+    rest, subs = memeclip.sub_lines(flat, [], drop=7.9)
+    assert subs == [] and rest == flat
+
+
+def test_text_part_big_words_at_every_tempo():
+    """Text-Teil muss bei jedem Song-Tempo große Wörter zeigen (vorher: unter 0,32 s je Wort nur Untertitel, 0 große
+    Wörter). Geprüft von Rap-Tempo bis Ballade: fast lückenlos, keine Einblendung unter 0,24 s."""
+    for gap in [0.12, 0.15, 0.2, 0.26, 0.35, 0.5, 0.8]:
+        n = 24
+        words = [f"{1.0 + i * gap:.2f}-{1.0 + i * gap + gap * 0.8:.2f}:w{i}" + ("\u00b6" if i % 6 == 5 else "")
+                 for i in range(n)]
+        wl = memeclip.word_list(words, [k * 0.45 for k in range(200)])
+        drop = 1.0 + n * gap + 0.3
+        flat = [{"a": x["a"], "b": x["b"], "txt": x["txt"], "eol": x["eol"], "stop": x["next"], "sung": x["sung"]}
+                for x in wl]
+        rest, subs = memeclip.sub_lines(flat, [], drop)
+        sch = memeclip.lyric_schedule(rest, drop)
+        assert subs == [] and len(sch) >= n // 2, gap
+        assert sum(min(x["end"], drop) - x["a"] for x in sch) / (drop - flat[0]["a"]) > 0.9, gap
+        assert min(x["end"] - x["a"] for x in sch) >= 0.24 - 1e-6, gap
+
+
+def test_sub_lines_only_fast_lines_before_drop(monkeypatch):
+    monkeypatch.setattr(memeclip, "SUBTITLES", True)
     flat = [_fl(0.0, "sweet,"), _fl(0.2, "sweet"), _fl(0.4, "crazy"), _fl(0.6, "love", True),   # schnell
             _fl(1.5, "I'm"), _fl(2.1, "going"), _fl(2.7, "blind", True, 3.2),                      # langsam
             _fl(4.0, "let's"), _fl(4.2, "lose"), _fl(4.4, "our"), _fl(4.6, "minds", True),         # nach dem Drop

@@ -2704,6 +2704,11 @@ SUB_FONT = Path(__file__).parent / "static" / "fonts" / "LibreBaskerville-Bold.t
 SUB_PX = 50          # Schriftgröße der Untertitel (zu lange Zeilen: zwei Reihen, dann kleiner bis SUB_MIN_PX)
 SUB_MIN_PX = 34
 SUB_FAST_S = 0.32    # Zeile, deren Wörter schneller kommen: Untertitel statt großer Wörter (die nur aufblitzen würden)
+# Untertitel statt großer Wörter: aus. Nutzer-Clip 2026-12-15 (schneller Song): 0-4,5 s von 7,9 s Text-Teil nur eine
+# kleine Zeile unten (16 Wörter), kein großes Wort ("lyrics einfach nur unten hingeschrieben"). Die Regel hing am
+# Tempo des Songs: bei langsamen Songs nie, bei schnellen fast der ganze Text-Teil. Ohne sie: große Wörter, je zwei
+# zusammengefasst (word_list), im Clip 13 Einblendungen, meist 0,28-1,4 s.
+SUBTITLES = False
 SUB_MIN_WORDS = 4
 SUB_HOLD_S = 0.7     # nach dem letzten Wort bleibt die Zeile so lange (höchstens bis zur nächsten Zeile)
 SUB_FADE_S = 0.15
@@ -2715,7 +2720,7 @@ def sub_lines(flat: list[dict], walls: list[dict], drop: float | None) -> tuple[
     """Schnelle Zeilen im Text-Teil (vor dem Drop) als kleine Untertitel-Zeile statt großer Wörter: dort stünde jedes
     große Wort kürzer als SUB_FAST_S. Zeilenenden aus dem Songtext ("eol"). Wand-Wörter bleiben an der Wand.
     Rückgabe (übrige flache Wörter, Untertitel [{"a", "end", "words": [(Start, Text)]}])."""
-    if drop is None or not TEXT_FX:
+    if drop is None or not TEXT_FX or not SUBTITLES:
         return flat, []
     allw = sorted([dict(x, _i=i) for i, x in enumerate(flat)] + [dict(w, _i=None) for w in walls],
                   key=lambda x: x["a"])
