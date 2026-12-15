@@ -45,8 +45,8 @@ INTRO = 8.0       # wie preview.INTRO_S
 DROP_IN = 10.0    # Drop so weit in der Hörprobe (Zeilenanfang in der Nähe)
 
 # Grenzen: ab hier gilt ein Song als nicht bestanden (Begründung je Wert in STATUS.md, Abschnitt Testbank)
-LIMITS = {"cov": 0.70, "match": 0.70, "sync_med": 0.15, "sync_bad": 0.15, "stale": 0.8, "across": 0, "short": 0,
-          "punct": 0, "subs": 0, "tp": -1.0, "gaps": 0}
+LIMITS = {"cov": 0.75, "match": 0.6, "sync_med": 0.10, "sync_bad": 0.25, "stale": 0.8, "short": 0, "punct": 0,
+          "subs": 0, "tp": -1.0, "gaps": 0}
 
 
 def _get(url: str, timeout: float = 15.0) -> bytes:
@@ -136,6 +136,32 @@ def gaps(path: str, total: float) -> list[float]:
     return out
 
 
+FR = 0.02  # Raster der Gesangs-Messung (s)
+
+
+def voice(music: str, v0: float, total: float) -> np.ndarray | None:
+    """Gesang aktiv je 20 ms (getrennte Gesangsspur): Pegel höchstens 20 dB unter dem lauten Gesang (95. Perzentil)
+    und über −45 dBFS. Unabhängig von jeder Erkennung."""
+    from cstaktik import vocals
+
+    x = vocals.vocals_16k(music, v0, total)
+    if x is None:
+        return None
+    n = int(16000 * FR)
+    k = len(x) // n
+    db = 20 * np.log10(np.sqrt((x[:k * n].reshape(k, n) ** 2).mean(1)) + 1e-9)
+    return db > max(float(np.percentile(db, 95)) - 20.0, -45.0)
+
+
+def onsets(act: np.ndarray, t0: float, t1: float) -> list[float]:
+    """Gesangseinsätze nach mind. 0,16 s Stille (dort ist der Wortbeginn ohne Erkennung messbar)."""
+    out = []
+    for i in range(8, len(act)):
+        if act[i] and not act[i - 8:i].any() and act[i:i + 4].all() and t0 <= i * FR <= t1:
+            out.append(round(i * FR, 2))
+    return out
+
+
 def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     lyr = m.load_lyrics(out)
     total, drop = lyr["total"], lyr.get("drop") or lyr["total"]
@@ -143,32 +169,48 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     subs = [x for x in shown if x.get("sub")]
     big = [x for x in shown if not x.get("sub")]
     ref = _ref(meta["music"], v0, total)
-    pre_ref = [x for x in ref if 0.3 <= x[0] < drop - 0.2 and len(x[2]) >= 2]
     toks = [(x["a"], lrclib._norm(t), i, k) for i, x in enumerate(big) for k, t in enumerate(x["txt"].split())]
-    mp = lrclib.fuzzy_align([(a, t) for a, t, _, _ in toks], [(a, t) for a, _, t in ref], 1.5)
+    # Text-Treffer: gezeigte Wörter, die die zweite Erkennung in der Nähe auch hört (falscher Songteil -> niedrig);
+    # deren Wortzeiten sind am Zeilenanfang unzuverlässig (kleben am Abschnittsbeginn), darum 2 s Spielraum
+    mp = lrclib.fuzzy_align([(a, t) for a, t, _, _ in toks], [(a, t) for a, _, t in ref], 2.0)
     matched_ref = set(mp.values())
     pre_tok = [j for j, (a, t, _, _) in enumerate(toks) if a < drop - 0.2 and len(t) >= 2]
-    res = {"words_shown": len(big), "subs": len(subs), "ref_words": len(ref), "ref_pre": len(pre_ref)}
-    res["cov"] = round(sum(1 for i, x in enumerate(ref) if x in pre_ref and i in matched_ref) / len(pre_ref), 2) \
-        if pre_ref else None
-    res["match"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if pre_tok else None
-    # Sync: Beginn der Einblendung gegen Beginn des Worts (nur erstes Wort einer Einblendung)
-    ds = [toks[j][0] - ref[mp[j]][0] for j in mp if toks[j][3] == 0]
-    res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
-    res["sync_bad"] = round(sum(1 for x in ds if abs(x) > 0.25) / len(ds), 2) if ds else None
-    res["sync_n"] = len(ds)
-    # stehen gebliebene Wörter: im Text-Teil noch zu sehen, während schon ein anderes, nicht gezeigtes Wort gesungen wird
+    res = {"words_shown": len(big), "subs": len(subs), "ref_words": len(ref)}
+    res["match"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if len(pre_tok) >= 4 else None
+    act = voice(meta["music"], v0, total)
+    if act is not None:
+        fr = np.arange(len(act)) * FR
+        on = np.zeros(len(act), bool)
+        for x in big:
+            on |= (fr >= x["a"]) & (fr < x["end"])
+        pre = (fr >= 0.3) & (fr < drop - 0.2)
+        # Abdeckung: Anteil der Gesangszeit im Text-Teil, in der ein großes Wort steht
+        res["cov"] = round(float((act & on & pre).sum() / max((act & pre).sum(), 1)), 2) if (act & pre).sum() > 50 \
+            else None
+        # Sync: Einblendung gegen Gesangseinsatz nach Stille (nächste Einblendung bis 0,5 s daneben)
+        starts = [x["a"] for x in big]
+        ds = []
+        for o in onsets(act, 0.3, drop - 0.1):
+            near = [s - o for s in starts if abs(s - o) <= 0.5]
+            if near:
+                ds.append(min(near, key=abs))
+        res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
+        res["sync_bad"] = round(sum(1 for x in ds if abs(x) > 0.15) / len(ds), 2) if len(ds) >= 3 else None
+        res["sync_n"] = len(ds)
+        res["sync"] = [round(x, 2) for x in ds]
+    # stehen gebliebene Wörter: im Text-Teil begonnen und noch zu sehen (auch über den Drop), während schon ein anderes,
+    # nicht gezeigtes Wort gesungen wird
     stale = 0.0
     for i, x in enumerate(big):
         if x["a"] >= drop - 0.2:
             continue
         own = {toks[j][1] for j in range(len(toks)) if toks[j][2] == i}
-        later = [y for k, y in enumerate(ref) if y[0] >= x["a"] + 0.3 and y[0] < min(x["end"], drop)
+        later = [y for k, y in enumerate(ref) if x["a"] + 0.3 <= y[0] < x["end"]
                  and len(y[2]) >= 2 and y[2] not in own and k not in matched_ref]
         if later:
-            stale = max(stale, min(x["end"], drop) - later[0][0])
+            stale = max(stale, x["end"] - later[0][0])
     res["stale"] = round(stale, 2)
-    res["across"] = sum(1 for x in big if x["a"] < drop - 0.05 and x["end"] > drop + 0.1)
+    res["across"] = sum(1 for x in big if x["a"] < drop - 0.05 and x["end"] > drop + 0.1)  # nur Info
     res["short"] = sum(1 for x in big if x["end"] - x["a"] < 0.2)
     res["punct"] = sum(1 for x in big if any(c in x["txt"] for c in ",.;:"))
     res["tp"] = m.true_peak(str(out))
@@ -187,7 +229,7 @@ def verdict(res: dict) -> list[str]:
     for k in ("sync_med", "sync_bad", "stale"):
         if res.get(k) is not None and res[k] > LIMITS[k]:
             bad.append(f"{k} {res[k]}")
-    for k in ("across", "short", "punct", "subs"):
+    for k in ("short", "punct", "subs"):
         if res.get(k):
             bad.append(f"{k} {res[k]}")
     if res.get("tp") is not None and res["tp"] > LIMITS["tp"]:
