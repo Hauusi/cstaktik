@@ -1,0 +1,263 @@
+"""Testbank für den Clipper: schneidet mit echten Spielclips und den Deezer-Hörproben vieler Songs komplette Edits
+(derselbe Weg wie auf dem Server: make_beat mit Songname und Drop) und misst, was man sieht und hört.
+
+Aufruf (aus backend/):  python tools/clipbench.py --clips a.mp4 b.mp4 ... [--only 3,7] [--measure-only]
+Braucht Netz zu api.deezer.com, cdnt-preview.dzcdn.net, lrclib.net und (für die Spracherkennung) huggingface.co.
+Hörproben, Videos und Messwerte landen in data/bench/ (nicht im Repo). Gibt keine Songtexte aus, nur Zahlen.
+
+Aufbau je Song: Die Hörprobe (30 s) wird an ihre Stelle im Song gelegt (Stelle über LRCLIB + Erkennung), davor und
+danach Stille, so lang wie der ganze Song. Drop auf einen Zeilenanfang ~10 s in der Hörprobe, Musik 8 s davor (wie
+preview.INTRO_S). Gemessen wird gegen eine zweite, unabhängige Erkennung (Whisper ohne Songtext-Vorgabe) auf der
+getrennten Gesangsspur."""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import subprocess
+import sys
+import time
+import traceback
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from cstaktik import lrclib  # noqa: E402
+from cstaktik import memeclip as m  # noqa: E402
+
+OUT = ROOT / "data" / "bench"
+SONGS = [  # verschiedene Tempi, Gesangsarten, Sprachen; die ersten aus Nutzer-Clips
+    "Kesha Cannibal", "Justin Bieber Beauty and a Beat", "Lady Gaga Paparazzi", "Childish Gambino Heartbeat",
+    "The Weeknd Blinding Lights", "Eminem Rap God", "Eminem Lose Yourself", "Travis Scott SICKO MODE",
+    "Imagine Dragons Believer", "Linkin Park Numb", "Kanye West Stronger", "Daft Punk One More Time",
+    "Avicii Wake Me Up", "Pitbull Timber", "LMFAO Party Rock Anthem", "Rihanna Diamonds", "Billie Eilish bad guy",
+    "Lil Nas X INDUSTRY BABY", "Kendrick Lamar HUMBLE.", "Capital Bra Cherry Lady", "Apache 207 Roller",
+    "Rammstein Du hast", "Juice WRLD Lucid Dreams", "Post Malone rockstar", "Drake God's Plan", "Doja Cat Say So",
+    "Dua Lipa Levitating", "Bad Bunny Tití Me Preguntó", "Busta Rhymes Look At Me Now", "Shakira Hips Don't Lie",
+]
+UA = {"User-Agent": lrclib.UA}
+INTRO = 8.0       # wie preview.INTRO_S
+DROP_IN = 10.0    # Drop so weit in der Hörprobe (Zeilenanfang in der Nähe)
+
+# Grenzen: ab hier gilt ein Song als nicht bestanden (Begründung je Wert in STATUS.md, Abschnitt Testbank)
+LIMITS = {"cov": 0.70, "match": 0.70, "sync_med": 0.15, "sync_bad": 0.15, "stale": 0.8, "across": 0, "short": 0,
+          "punct": 0, "subs": 0, "tp": -1.0, "gaps": 0}
+
+
+def _get(url: str, timeout: float = 15.0) -> bytes:
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        return r.read()
+
+
+def deezer(q: str) -> dict | None:
+    d = json.loads(_get("https://api.deezer.com/search?" + urllib.parse.urlencode({"q": q, "limit": 5})))
+    for x in d.get("data") or []:
+        if x.get("preview"):
+            return {"title": x["title"], "artist": x["artist"]["name"], "duration": x["duration"],
+                    "preview": x["preview"]}
+    return None
+
+
+def setup(name: str, d: Path) -> dict:
+    """Hörprobe holen, Stelle im Song bestimmen, Musikdatei in Songlänge bauen. Ergebnis wird zwischengespeichert."""
+    meta_p = d / "meta.json"
+    if meta_p.exists():
+        return json.loads(meta_p.read_text())
+    d.mkdir(parents=True, exist_ok=True)
+    dz = deezer(name)
+    if not dz:
+        raise RuntimeError("Deezer: keine Hörprobe")
+    pv = d / "preview.mp3"
+    pv.write_bytes(_get(dz["preview"]))
+    pdur = m.duration(str(pv))
+    query = f"{dz['title']} {dz['artist']}"
+    hit = lrclib.fetch(query, dz["duration"])
+    meta = {"name": name, "query": query, "deezer_s": dz["duration"], "preview_s": round(pdur, 2),
+            "lrclib": bool(hit), "lrclib_s": hit and hit.get("duration")}
+    off = None
+    if hit:
+        tw = lrclib.timed_words(hit["lines"])
+        sung = m.sung_words(str(pv), 0.0, pdur, None)
+        off, sup, _ = lrclib.vote_offset(tw, sung, 0.0)
+        meta["offset_support"] = sup
+    song_len = float(hit["duration"]) if hit and hit.get("duration") else float(dz["duration"])
+    if off is not None and 0 <= off and off + pdur <= song_len + 1:
+        # Hörprobe an ihre Stelle im Song, Stille davor/danach: Datei so lang wie der Song (wie ein Nutzer-Upload)
+        music = d / "song.m4a"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-t", f"{off:.3f}", "-i",
+                        "anullsrc=r=44100:cl=stereo", "-i", str(pv), "-filter_complex",
+                        f"[1:a]aresample=44100,aformat=channel_layouts=stereo[p];[0:a][p]concat=n=2:v=0:a=1,"
+                        f"apad=whole_dur={song_len:.3f}", "-c:a", "aac", "-b:a", "256k", str(music)], check=True)
+        starts = [t for t, _ in hit["lines"] if off + DROP_IN - 1.5 <= t <= off + DROP_IN + 3.5]
+        drop = min(starts, key=lambda t: abs(t - off - DROP_IN)) if starts else off + DROP_IN
+        meta.update(mode="ganzer Song", offset=round(off, 2), music=str(music))
+    else:  # Stelle nicht gefunden: Hörprobe selbst als Ausschnitt (der andere Weg auf dem Server)
+        drop = DROP_IN
+        meta.update(mode="Ausschnitt", offset=None, music=str(pv))
+    meta.update(drop_at=round(drop, 3), music_ss=round(drop - INTRO, 3))
+    meta_p.write_text(json.dumps(meta, indent=1))
+    return meta
+
+
+def _ref(music: str, v0: float, total: float) -> list[tuple[float, float, str]]:
+    """Zweite Erkennung ohne Songtext-Vorgabe: (Beginn, Ende, Wort) in Videozeit."""
+    out = []
+    for w in m.sung_words(music, v0, total, None) or []:
+        tm, txt = w.split(":", 1)
+        a, b = (float(x) for x in tm.split("-"))
+        out.append((a, b, lrclib._norm(txt)))
+    return out
+
+
+def gaps(path: str, total: float) -> list[float]:
+    """Stellen, an denen der Ton im Video wegbricht: 20-ms-Pegel mind. 60 ms lang 25 dB unter dem Umfeld (1 s)."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                         capture_output=True).stdout
+    x = np.frombuffer(raw, np.float32)
+    n = 320
+    k = len(x) // n
+    if k < 10:
+        return []
+    db = 20 * np.log10(np.sqrt((x[:k * n].reshape(k, n) ** 2).mean(1)) + 1e-9)
+    out, run = [], 0
+    for i in range(k):
+        t = i * 0.02
+        lo, hi = max(0, i - 25), min(k, i + 25)
+        env = float(np.median(db[lo:hi]))
+        low = db[i] < max(-45.0, env - 25.0) and 0.2 <= t <= total - 0.5
+        run = run + 1 if low else 0
+        if run == 3:
+            out.append(round(t - 0.04, 2))
+    return out
+
+
+def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
+    lyr = m.load_lyrics(out)
+    total, drop = lyr["total"], lyr.get("drop") or lyr["total"]
+    shown = m.preview_words(lyr)
+    subs = [x for x in shown if x.get("sub")]
+    big = [x for x in shown if not x.get("sub")]
+    ref = _ref(meta["music"], v0, total)
+    pre_ref = [x for x in ref if 0.3 <= x[0] < drop - 0.2 and len(x[2]) >= 2]
+    toks = [(x["a"], lrclib._norm(t), i, k) for i, x in enumerate(big) for k, t in enumerate(x["txt"].split())]
+    mp = lrclib.fuzzy_align([(a, t) for a, t, _, _ in toks], [(a, t) for a, _, t in ref], 1.5)
+    matched_ref = set(mp.values())
+    pre_tok = [j for j, (a, t, _, _) in enumerate(toks) if a < drop - 0.2 and len(t) >= 2]
+    res = {"words_shown": len(big), "subs": len(subs), "ref_words": len(ref), "ref_pre": len(pre_ref)}
+    res["cov"] = round(sum(1 for i, x in enumerate(ref) if x in pre_ref and i in matched_ref) / len(pre_ref), 2) \
+        if pre_ref else None
+    res["match"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if pre_tok else None
+    # Sync: Beginn der Einblendung gegen Beginn des Worts (nur erstes Wort einer Einblendung)
+    ds = [toks[j][0] - ref[mp[j]][0] for j in mp if toks[j][3] == 0]
+    res["sync_med"] = round(statistics.median(abs(x) for x in ds), 3) if ds else None
+    res["sync_bad"] = round(sum(1 for x in ds if abs(x) > 0.25) / len(ds), 2) if ds else None
+    res["sync_n"] = len(ds)
+    # stehen gebliebene Wörter: im Text-Teil noch zu sehen, während schon ein anderes, nicht gezeigtes Wort gesungen wird
+    stale = 0.0
+    for i, x in enumerate(big):
+        if x["a"] >= drop - 0.2:
+            continue
+        own = {toks[j][1] for j in range(len(toks)) if toks[j][2] == i}
+        later = [y for k, y in enumerate(ref) if y[0] >= x["a"] + 0.3 and y[0] < min(x["end"], drop)
+                 and len(y[2]) >= 2 and y[2] not in own and k not in matched_ref]
+        if later:
+            stale = max(stale, min(x["end"], drop) - later[0][0])
+    res["stale"] = round(stale, 2)
+    res["across"] = sum(1 for x in big if x["a"] < drop - 0.05 and x["end"] > drop + 0.1)
+    res["short"] = sum(1 for x in big if x["end"] - x["a"] < 0.2)
+    res["punct"] = sum(1 for x in big if any(c in x["txt"] for c in ",.;:"))
+    res["tp"] = m.true_peak(str(out))
+    res["gaps"] = gaps(str(out), total)
+    res["lufs"] = m.loudness(str(out))
+    res["source"], res["note"] = r.get("lyrics_source"), (r.get("lyrics_note") or "")[:300]
+    res["drop"], res["total"] = drop, total
+    return res
+
+
+def verdict(res: dict) -> list[str]:
+    bad = []
+    for k in ("cov", "match"):
+        if res.get(k) is not None and res[k] < LIMITS[k]:
+            bad.append(f"{k} {res[k]}")
+    for k in ("sync_med", "sync_bad", "stale"):
+        if res.get(k) is not None and res[k] > LIMITS[k]:
+            bad.append(f"{k} {res[k]}")
+    for k in ("across", "short", "punct", "subs"):
+        if res.get(k):
+            bad.append(f"{k} {res[k]}")
+    if res.get("tp") is not None and res["tp"] > LIMITS["tp"]:
+        bad.append(f"tp {res['tp']}")
+    if res.get("gaps"):
+        bad.append(f"gaps {res['gaps']}")
+    if not res.get("words_shown"):
+        bad.append("kein Text")
+    return bad
+
+
+def run_song(i: int, name: str, clips: list[str], measure_only: bool) -> dict:
+    d = OUT / f"{i:02d}"
+    meta = setup(name, d)
+    out = d / "out.mp4"
+    rp = d / "result.json"
+    if measure_only and rp.exists():
+        r = json.loads(rp.read_text())
+    else:
+        cap: dict = {}
+        orig = m.plan_clean
+
+        def pc(*a, **k):
+            pl = orig(*a, **k)
+            cap["shift"] = pl.get("music_shift", 0.0)
+            return pl
+
+        m.plan_clean = pc
+        t0 = time.time()
+        try:
+            r = m.make_beat(clips, meta["music"], str(out), music_ss=meta["music_ss"], song=meta["query"],
+                            drop_at=meta["drop_at"], fmt="hoch", style="hart")
+        finally:
+            m.plan_clean = orig
+        r = {k: v for k, v in r.items() if k in ("lyrics_source", "lyrics_note", "words", "drop", "seconds", "bpm")}
+        r["shift"], r["render_s"] = cap.get("shift", 0.0), round(time.time() - t0)
+        rp.write_text(json.dumps(r, indent=1, default=str))
+    res = measure(meta, out, meta["music_ss"] + r["shift"], r)
+    res.update(mode=meta["mode"], bpm=r.get("bpm"), render_s=r.get("render_s"))
+    res["fail"] = verdict(res)
+    (d / "measure.json").write_text(json.dumps(res, indent=1, default=str))
+    return res
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--clips", nargs="+", required=True)
+    ap.add_argument("--only", default="")
+    ap.add_argument("--measure-only", action="store_true")
+    a = ap.parse_args()
+    only = {int(x) for x in a.only.split(",") if x.strip()}
+    rows = []
+    for i, name in enumerate(SONGS):
+        if only and i not in only:
+            continue
+        try:
+            res = run_song(i, name, a.clips, a.measure_only)
+        except Exception as e:  # noqa: BLE001 - ein kaputter Song hält die Testbank nicht an
+            traceback.print_exc()
+            res = {"fail": [f"Fehler: {type(e).__name__}: {str(e)[:200]}"]}
+        rows.append((i, name, res))
+        keys = ("mode", "bpm", "words_shown", "cov", "match", "sync_med", "sync_bad", "stale", "across", "short",
+                "tp", "render_s")
+        print(f"{i:02d} {name[:28]:28s} " + " ".join(f"{k}={res.get(k)}" for k in keys)
+              + ("  OK" if not res["fail"] else "  FEHLER " + "; ".join(res["fail"])), flush=True)
+    ok = sum(1 for *_, r in rows if not r["fail"])
+    print(f"bestanden {ok} von {len(rows)}")
+    (OUT / "summary.json").write_text(json.dumps([{"i": i, "name": n, **r} for i, n, r in rows], indent=1,
+                                                 default=str))
+
+
+if __name__ == "__main__":
+    main()

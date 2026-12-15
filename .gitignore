@@ -56,3 +56,4 @@ backend/data/cstaktik.db
 .claude/worktrees/
 backend/data/clips/
 backend/data/models/
+backend/data/bench/
