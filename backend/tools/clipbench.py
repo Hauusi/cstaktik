@@ -263,7 +263,8 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     # richtigem Text unter die Grenze (Songs 08, 15, 17, 25: Text und Zeiten stimmten, Wörter anders gehört)
     res["heard"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if len(pre_tok) >= 4 else None
     t_first = min((toks[j][0] for j in pre_tok), default=0.0)
-    heard = [w for a, _, w in ref if t_first - 0.5 <= a < drop - 0.2 and w]
+    # gehört ab knapp vor dem ersten gezeigten Wort: fehlende Wörter davor misst die Abdeckung, nicht der Treffer
+    heard = [w for a, _, w in ref if t_first - 0.25 <= a < drop - 0.2 and w]
     res["match"] = _lyric_match(meta, [toks[j][1] for j in pre_tok], heard)
     if act is not None:
         fr = np.arange(len(act)) * FR
