@@ -218,7 +218,7 @@ def test_printable_lyrics_and_wall_perspective():
     f = glob.glob(str(memeclip.Path(memeclip.__file__).parent / "static/fonts/*.ttf"))[0]
     assert memeclip.printable("mу", f) == "MY"  # kyrillisches y sieht aus wie ein lateinisches
     assert memeclip.printable("don’t​", f) == "DON'T"  # typografischer Apostroph, unsichtbares Zeichen
-    assert memeclip.printable("(cannibal,", f) == "CANNIBAL," and memeclip.printable("up)", f) == "UP"  # keine Klammern
+    assert memeclip.printable("(cannibal", f) == "CANNIBAL" and memeclip.printable("up)", f) == "UP"  # keine Klammern
     assert memeclip.printable("go\U0001F600", f) == "GO"  # Zeichen ohne Glyph fällt weg statt Kästchen
     t, b = wall_text.limit_perspective(0.6, -0.4, 100, 20)
     hl, hr = 20 + (t - b) * 50, 20 - (t - b) * 50
@@ -627,25 +627,35 @@ def test_emph_after_drop_one_strong_word_per_line():
 
 
 def test_emph_after_drop_long_line_gets_a_word_per_section():
-    """Nutzer-Clip: Zeile nach dem Drop 4,2 s lang, gezeigt nur "BEAT", davor 4,2 s kein Text trotz Gesang."""
+    """Nutzer-Clip: Zeile nach dem Drop 4,2 s lang, gezeigt nur ihr letztes Wort, davor 4,2 s kein Text trotz Gesang."""
     def w(t, a, eol=False, held=0.2):
         return {"txt": t, "a": a, "b": a + 0.3, "sung": a + held, "next": a + 0.3, "eol": eol}
 
-    ws = [w("I", 7.76), w("need", 8.24, held=1.0), w("is", 9.72), w("a", 9.92), w("beauty", 10.12), w("and", 11.04),
-          w("a", 11.56), w("beat", 11.96, True, 0.9)]
+    ws = [w("so", 7.76), w("want", 8.24, held=1.0), w("is", 9.72), w("a", 9.92), w("rhythm", 10.12), w("and", 11.04),
+          w("a", 11.56), w("drum", 11.96, True, 0.9)]
     e = memeclip.emph_after_drop(ws, 7.667)
-    assert [ws[j]["txt"] for j in sorted(e)] == ["need", "beat"]
+    assert [ws[j]["txt"] for j in sorted(e)] == ["want", "drum"]
     sub = ws[4:]  # kurze Zeile (1,84 s): ein Wort
-    assert [sub[j]["txt"] for j in memeclip.emph_after_drop(sub, 7.667)] == ["beat"]
+    assert [sub[j]["txt"] for j in memeclip.emph_after_drop(sub, 7.667)] == ["drum"]
 
 
 def test_fillers_include_short_forms():
     """Nutzer-Clip: "IT'S" war das betonte Wort der letzten Zeile; Kurzformen sind Füllwörter wie die vollen."""
     assert all(memeclip.filler(x) for x in ["It's", "'bout", "IT\u2019S", "ya", "'cause", "gonna", "the"])
-    assert not any(memeclip.filler(x) for x in ["beauty", "complete", "cannibal", "need"])
+    assert not any(memeclip.filler(x) for x in ["rhythm", "complete", "cannibal", "need"])
     ws = [{"txt": t, "a": a, "b": a + 0.3, "sung": a + 0.3, "next": a + 0.3, "eol": e}
-          for t, a, e in [("It's", 19.0, False), ("all", 19.44, False), ("'bout", 20.09, False), ("you", 20.33, True)]]
+          for t, a, e in [("It's", 19.0, False), ("so", 19.44, False), ("'bout", 20.09, False), ("ya", 20.33, True)]]
     assert memeclip.emph_after_drop(ws, 7.667) == {}
+
+
+def test_drop_goes_on_the_nearest_beat():
+    """Nutzer-Clip 2026-12-15: Hook (Anfang der Hörprobe) bei 16,34 Schlägen; der Drop gehört auf einen Schlag."""
+    beat = 60 / 127.9
+    beats = [0.3333 + k * beat for k in range(60)]
+    assert abs(memeclip.on_beat(8.0, beats) - (0.3333 + 16 * beat)) < 1e-3  # 0,16 s früher statt 0,31 s später
+    assert abs(memeclip.on_beat(0.3333 + 17.6 * beat, beats) - (0.3333 + 18 * beat)) < 1e-3
+    assert memeclip.on_beat(40.0, beats) == 40.0  # außerhalb des Rasters: unverändert
+    assert memeclip.on_beat(5.0, []) == 5.0
 
 
 def test_plan_clean_dynamic_kill_on_strongest_accent():
@@ -965,6 +975,15 @@ def test_sub_lines_only_fast_lines_before_drop():
     no_eol = [dict(x, eol=False) for x in flat]
     assert memeclip.sub_lines(no_eol, [], 4.0)[1] == []
     assert memeclip.sub_lines(flat, walls, None)[1] == []
+
+
+def test_printable_drops_punctuation_at_word_end():
+    """Nutzer-Clip 2026-12-15: "YA," und 1,4 s später "YA" (Komma aus der Songtext-Datenbank)."""
+    f = str(memeclip.LYRIC_FONT)
+    assert memeclip.printable("ya,", f) == "YA" and memeclip.printable("night.", f) == "NIGHT"
+    assert memeclip.printable("ya, I'm", f) == "YA I'M"
+    assert memeclip.printable("'bout", f) == "'BOUT" and memeclip.printable("why?", f) == "WHY?"
+    assert memeclip.printable("ya, and", f, upper=False) == "ya, and"  # Untertitel-Zeile behält ihre Zeichen
 
 
 def test_printable_can_keep_case():
