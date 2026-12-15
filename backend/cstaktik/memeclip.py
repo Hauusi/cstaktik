@@ -3618,6 +3618,16 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 if sung is None:  # ganzer Song: Gesang im Ausschnitt erkennen, um die Wortzeiten nachzuschärfen
                     near = [w for a, _, w in tw if music_ss + off - 2 <= a <= music_ss + off + pl["seconds"] + 2]
                     sung = sung_words(music, music_ss, pl["seconds"], " ".join(near)[:600])
+                # Stelle mit dem Gesang gegenprüfen, über den ganzen Songtext: die Datei kann eine andere Fassung sein
+                # (Nutzer-Clip 2026-12-15: Datei so lang wie der Song, Gesang 20 s später als bei LRCLIB; gezeigt
+                # wurde ein anderer Teil des Songs, die ersten 14 s blieben leer)
+                o2, s2, s0 = lrclib.vote_offset(tw, sung, music_ss, prior=off)
+                if o2 is not None and abs(o2 - off) > 1.5 and s2 >= 2 * s0 + 2:
+                    d = off - o2
+                    why = (f"Stelle über {s2} erkannte Wörter korrigiert (Gesang in der Datei {abs(d):.1f} s "
+                           f"{'später' if d > 0 else 'früher'} als bei LRCLIB)")
+                    off = o2
+                    words = lrclib.clip_words(tw, off, music_ss, pl["seconds"])
                 # Abschnittsweise auf den Gesang legen: passt auch, wenn die Datei anders geschnitten ist als die
                 # LRCLIB-Version (eine Verschiebung für alles ließ den Anfang weg, Nutzer-Video "Heartbeat")
                 dbg["lrclib"] = [f"{a - off - music_ss:.2f}:{w}" for a, _, w in tw
@@ -3632,6 +3642,11 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                         why += f", Wortzeiten über {n_fit} erkannte Wörter angepasst"
                 source, lrc_note = ("lrclib", f"{name}, {why}") if words else (None, f"{name}: an dieser Stelle "
                                                                                      "kein Gesang im Songtext.")
+    if song and not words:  # LRCLIB ohne Treffer oder ohne Text an der Stelle: der erkannte Gesang (falls installiert)
+        sung = sung if sung is not None else sung_words(music, music_ss, pl["seconds"])
+        if sung:
+            words, source = list(sung), "erkannt"
+            lrc_note = (lrc_note + " · " if lrc_note else "") + "Text aus der Spracherkennung"
     if words and not any(":" in w for w in words):
         # Text eingefügt: mit der Spracherkennung (falls installiert) auf den Gesang legen, Text bleibt der eigene
         sung = sung_words(music, music_ss, pl["seconds"], " ".join(words))
@@ -3654,6 +3669,14 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 lrc_note = f"{n_sure} Wörter per Forced Alignment im Gesang gefunden"
         except Exception:  # noqa: BLE001 - ohne Feinabstimmung bleibt die bisherige Zuordnung
             pass
+    if source == "lrclib" and sung and words:
+        # Absicherung: wo klar gesungen wird, aber nichts steht, steht der erkannte Text (Nutzer: "Das Tool soll immer
+        # gute Ergebnisse bringen")
+        from cstaktik import lrclib
+
+        words, n_fill = lrclib.fill_gaps(words, sung, pl["seconds"])
+        if n_fill:
+            lrc_note = (lrc_note or "") + f", {n_fill} erkannte Wörter ergänzt, wo der Songtext nichts hatte"
     if lrc_note:
         # beides anzeigen: was LRCLIB/Forced Alignment gemacht hat und was die Erkennung lieferte (Whisper-Stufe)
         SUNG_NOTE = lrc_note + (f" · Erkennung: {SUNG_NOTE}" if SUNG_NOTE and SUNG_NOTE not in lrc_note else "")

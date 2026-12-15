@@ -135,6 +135,112 @@ def locate(words: list[tuple[float, float, str]], sung: list[str] | None, file_d
     return round(sum(near) / len(near), 2), f"Stelle über {len(near)} erkannte Wörter gefunden"
 
 
+VOTE_MIN = 4      # so viele erkannte Wörter müssen eine Stelle im Songtext stützen
+VOTE_TOL = 0.8    # Stützen bis so viele Sekunden auseinander zählen zur selben Stelle
+
+
+def _rec_words(sung: list[str] | None, at: float = 0.0) -> list[tuple[float, float, str, str]]:
+    """Erkannte Wörter "a-e:WORT" -> [(Start + at, Ende + at, normiert, Text)]; Wörter mit kaputter (gleicher)
+    Startzeit weg."""
+    rec = []
+    for w in sung or []:
+        tm, txt = w.split(":", 1)
+        parts = [float(x) for x in tm.split("-") if x]
+        if parts:
+            rec.append((parts[0] + at, parts[-1] + at, _norm(txt), txt.strip("-").rstrip(EOL)))
+    bad = _collapsed(rec)
+    return [r for j, r in enumerate(rec) if j not in bad]
+
+
+def vote_offset(words: list[tuple[float, float, str]], sung: list[str] | None, sung_at: float = 0.0,
+                prior: float | None = None) -> tuple[float | None, int, int]:
+    """Stelle im Songtext per Abstimmung über den ganzen Song: jedes erkannte Wort stimmt für jede Stelle, an der
+    dasselbe Wort steht und auch das nächste erkannte Wort folgt (Zweiergruppen, sonst trifft "you" überall). Kehrt
+    der Refrain wieder, gewinnt unter gleich gut gestützten Stellen die nächste zu ``prior``. Rückgabe (Versatz =
+    Songzeit an Sekunde 0 der Musikdatei oder None, Stützen dort, Stützen bei ``prior``). Nutzer-Clip 2026-12-15:
+    Datei so lang wie der Song, Gesang aber rund 20 s später als bei LRCLIB; gezeigt wurde der falsche Teil."""
+    rec = [r for r in _rec_words(sung, sung_at) if r[2]]
+    lrc = [(a, _norm(w.rstrip(EOL))) for a, _, w in words]
+    pos: dict[str, list[int]] = {}
+    for i, (_, n) in enumerate(lrc):
+        if n:
+            pos.setdefault(n, []).append(i)
+    votes = []
+    for j in range(len(rec) - 1):
+        n, n2 = rec[j][2], rec[j + 1][2]
+        for i in pos.get(n, []):
+            if any(i + k < len(lrc) and lrc[i + k][1] == n2 for k in (1, 2)):
+                votes.append((lrc[i][0] - rec[j][0], j))
+
+    def support(o: float | None) -> int:
+        return 0 if o is None else len({j for d, j in votes if abs(d - o) <= VOTE_TOL})
+
+    if not votes:
+        return None, 0, support(prior)
+    scored = [(support(d), d) for d in sorted({round(d, 1) for d, _ in votes})]
+    top = max(sc for sc, _ in scored)
+    good = [d for sc, d in scored if sc >= max(VOTE_MIN, 0.8 * top)]
+    if not good:
+        return None, top, support(prior)
+    o = min(good, key=lambda d: (abs(d - prior), -support(d))) if prior is not None else \
+        max(good, key=support)
+    near = sorted(d for d, _ in votes if abs(d - o) <= VOTE_TOL)
+    o = round(near[len(near) // 2], 2)
+    return o, support(o), support(prior)
+
+
+FILL_MIN = 3      # so viele erkannte Wörter am Stück (davon 2 ab 3 Buchstaben), damit eine leere Stelle gefüllt wird
+FILL_GAP_S = 1.5  # erkannte Wörter mit mehr Abstand gehören nicht mehr zum selben Stück
+
+
+def fill_gaps(words: list[str], sung: list[str] | None, total: float) -> tuple[list[str], int]:
+    """Absicherung: Wo der Gesang klar erkannt wurde, im Video aber kein Wort steht (Songtext fehlt an der Stelle,
+    falsche Fassung, falsche Stelle), steht der erkannte Text. Rückgabe (Wörter, Zahl der ergänzten)."""
+    rec = [r for r in _rec_words(sung) if r[3].strip() and 0 <= r[0] < total]
+    shown = []
+    for w in words:
+        tm = w.split(":", 1)[0]
+        parts = [float(x) for x in tm.split("-") if x]
+        if parts:
+            shown.append((parts[0], parts[-1]))
+    runs, cur = [], []
+    for r in rec:
+        if cur and r[0] - cur[-1][0] > FILL_GAP_S:
+            runs.append(cur)
+            cur = []
+        cur.append(r)
+    if cur:
+        runs.append(cur)
+    def covered(r):  # steht dort schon ein Wort?
+        return any(a - 0.6 <= r[0] <= max(e, a + 0.6) for a, e in shown)
+
+    added = []
+    for run in runs:
+        # nur Lücken im gezeigten Text füllen: zusammenhängende erkannte Wörter, zwischen denen nichts steht
+        parts, cur = [], []
+        for r in run:
+            if covered(r):
+                parts.append(cur)
+                cur = []
+            else:
+                cur.append(r)
+        parts.append(cur)
+        for part in parts:
+            if len(part) < FILL_MIN or sum(len(r[2]) >= 3 for r in part) < 2:
+                continue
+            if any(part[0][0] - 0.3 <= a <= part[-1][0] + 0.3 for a, _ in shown):
+                continue
+            for k, r in enumerate(part):
+                added.append(f"{r[0]:.2f}-{max(r[1], r[0] + 0.1):.2f}:{r[3]}" + (EOL if k == len(part) - 1 else ""))
+    if not added:
+        return words, 0
+
+    def start(w):
+        return float(w.split(":", 1)[0].split("-")[0])
+
+    return sorted(words + added, key=start), len(added)
+
+
 def clip_words(words: list[tuple[float, float, str]], offset: float, music_ss: float, total: float) -> list[str]:
     """Wörter im Video als "a-e:WORT" (Sekunden ab Videostart)."""
     out = []

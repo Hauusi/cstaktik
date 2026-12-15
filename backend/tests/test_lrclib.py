@@ -340,3 +340,63 @@ def test_align_local_real_user_data_last_christmas():
     for t, w in got:
         if w in want and w not in ("it", "to"):
             assert abs(t - want[w]) < 0.06, (w, t, want[w])
+
+
+# erfundener Songtext (kein echter Song): Refrain kommt zweimal, dazwischen ein Instrumental-Teil
+_CHORUS = ["and every beat is burning bright", "nobody stops the rising tide", "we keep on moving through the fire",
+           "higher-"]
+
+
+def _song():
+    lines = [(30.0, "we ride the night until the morning light"), (34.0, "we never stop we never fall"),
+             (38.0, "hold on tight the city calls")]
+    lines += [(42.0 + 3 * k, ln) for k, ln in enumerate(_CHORUS)]
+    lines += [(66.0, "shake the ground and feel the sound"), (70.0, "louder louder louder now")]
+    lines += [(120.0 + 3 * k, ln) for k, ln in enumerate(_CHORUS)]
+    return lrclib.timed_words(lines)
+
+
+def _heard(tw, shift: float, music_ss: float, total: float):
+    """So hört die Spracherkennung die Datei: Gesang ``shift`` s später als bei LRCLIB, Zeiten ab Videostart."""
+    out = []
+    for k, (a, e, w) in enumerate(tw):
+        v = a + shift - music_ss + (0.07 if k % 2 else -0.05)
+        if 0 <= v < total:
+            out.append(f"{v:.2f}-{e + shift - music_ss:.2f}:{w.rstrip(lrclib.EOL).strip('-')}")
+    return out
+
+
+def test_vote_offset_finds_vocals_later_than_lrclib():
+    # Nutzer-Clip 2026-12-15: Datei so lang wie der Song ("ganzer Song", Versatz 0), Gesang aber 20 s später
+    tw = _song()
+    sung = _heard(tw, 20.0, 60.0, 20.0)
+    assert sung[0].split(":")[1] == "and"  # ab 2 s im Video: der Refrain
+    wrong = lrclib.clip_words(tw, 0.0, 60.0, 20.0)
+    assert "every" not in " ".join(wrong)  # ohne Prüfung: ein anderer Teil des Songs
+    off, sup, at_prior = lrclib.vote_offset(tw, sung, 60.0, prior=0.0)
+    assert abs(off - (-20.0)) < 0.3          # Refrain-Wiederholung bei 120 s verliert (weiter weg)
+    assert sup >= 10 and at_prior == 0
+    words = lrclib.clip_words(tw, off, 60.0, 20.0)
+    assert words[0].split(":")[1] == "and" and abs(float(words[0].split("-")[0]) - 2.0) < 0.3
+    local, n = lrclib.align_local(tw, off, 60.0, 20.0, sung)
+    assert n >= 10 and abs(float(local[0].split("-")[0]) - 2.0) < 0.3
+
+
+def test_vote_offset_keeps_right_position():
+    tw = _song()
+    sung = _heard(tw, 0.0, 40.0, 15.0)
+    off, sup, at_prior = lrclib.vote_offset(tw, sung, 40.0, prior=0.0)
+    assert abs(off) < 0.3 and sup == at_prior
+    assert lrclib.vote_offset(tw, ["1.00-1.20:hallo", "1.30-1.50:welt"], 40.0, prior=0.0)[0] is None
+
+
+def test_fill_gaps_only_where_nothing_is_shown():
+    sung = ["0.50-0.80:young", "0.90-1.30:tonight", "1.50-1.80:coming", "1.90-2.10:for", "2.20-2.40:ya",
+            "6.00-6.40:beauty", "6.50-6.70:and", "6.80-7.00:beat"]
+    shown = ["6.05-6.40:Beauty", "6.55-6.70:and", "6.80-7.10:beat¶", "9.00-9.50:Body"]
+    words, n = lrclib.fill_gaps(shown, sung, 12.0)
+    assert n == 5
+    assert [w.split(":")[1] for w in words] == ["young", "tonight", "coming", "for", "ya¶", "Beauty", "and",
+                                                "beat¶", "Body"]
+    # zu wenig am Stück (nur zwei Wörter): nichts ergänzen
+    assert lrclib.fill_gaps([], ["1.00-1.20:oh", "1.30-1.60:baby"], 5.0)[1] == 0
