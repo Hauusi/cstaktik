@@ -116,19 +116,20 @@ def align_line(logp: np.ndarray, toks: list[int], word_of: list[int], t0: int, t
     alpha = np.full((T, S), NEG)
     back = np.zeros((T, S), np.int8)  # 0 bleiben, 1 von s-1, 2 von s-2, 3 hier begonnen
     skip = np.array([s >= 2 and ext[s] != blank and ext[s] != ext[s - 2] for s in range(S)])
+    # je Schritt alle Zustände auf einmal (ganzer Clip als eine Zeile: Hunderte Zustände); bei Gleichstand gewinnt
+    # wie zuvor die erste Möglichkeit in der Reihenfolge Beginn, Bleiben, von s-1, von s-2
+    cand = np.full((4, S), NEG)
     for t in range(T):
-        prev = alpha[t - 1] if t else None
-        for s in range(S):
-            best, how = (cb[t], 3) if s <= 1 else (NEG, 0)
-            if prev is not None:
-                if prev[s] > best:
-                    best, how = prev[s], 0
-                if s >= 1 and prev[s - 1] > best:
-                    best, how = prev[s - 1], 1
-                if skip[s] and prev[s - 2] > best:
-                    best, how = prev[s - 2], 2
-            alpha[t, s] = best + lp[t, s]
-            back[t, s] = how
+        cand[:] = NEG
+        cand[0, :2] = cb[t]
+        if t:
+            prev = alpha[t - 1]
+            cand[1] = prev
+            cand[2, 1:] = prev[:-1]
+            cand[3, 2:] = np.where(skip[2:], prev[:-2], NEG)
+        how = np.argmax(cand, axis=0)
+        alpha[t] = cand[how, np.arange(S)] + lp[t]
+        back[t] = np.array([3, 0, 1, 2], np.int8)[how]
     tail = cb[T] - cb[1:]
     cands = [(alpha[t, S - 1] + tail[t], t, S - 1) for t in range(T)] + \
             [(alpha[t, S - 2] + tail[t], t, S - 2) for t in range(T)]
@@ -244,7 +245,10 @@ def _load():
 
 def refine_words(words: list[str], vocals16k: np.ndarray | None, sung: list[str] | None = None) -> tuple[list[str], int]:
     """Wörter mit der Gesangsspur (16 kHz, ab Videostart) nachschärfen: erst doppelt bestätigte Wörter (``confirm``),
-    dann Zeilen per Forced Alignment (``refine``). Ohne Modell oder Spur: unverändert."""
+    dann Zeilen per Forced Alignment (``refine``), zuletzt der ganze Text auf einmal (``settle``). Ohne Modell oder
+    Spur: unverändert."""
+    global SETTLED
+    SETTLED = 0
     if not words or vocals16k is None or len(vocals16k) < 16000:
         return words, 0
     m = _load()
@@ -256,7 +260,144 @@ def refine_words(words: list[str], vocals16k: np.ndarray | None, sung: list[str]
                            sess.get_inputs()[1].name: np.array([f.shape[2]], np.int64)})[0][0]
     words, n_conf = confirm(words, logp, vocab, sung)
     words, n_sure = refine(words, logp, vocab)
+    words, SETTLED = settle(words, logp, vocab, voice_db(vocals16k))
     return words, n_conf + n_sure
+
+
+# ---- Schlussprüfung über den ganzen Clip ----
+# Nutzer-Clip 2026-12-15 ("'cause aaaall I need"): "all" wird 2,6 s gehalten, "I" kommt erst danach. Gezeigt wurde "I"
+# 1,9 s zu früh: LRCLIB verteilt eine Zeile gleichmäßig nach Silben, die Spracherkennung setzt Wörter in gehaltenen
+# Tönen falsch, und keine Stufe davor durfte "I" verschieben (1-Buchstaben-Wörter sind nie Anker, ``confirm`` erst ab 5
+# Buchstaben, ``refine`` höchstens 1,2 s und nur ganze Zeilen). Hier wird der ganze Text auf einmal in die
+# Gesangsspur gelegt (Reihenfolge fest, jedes Wort genau einmal): so kann ein Wort nicht in einem gehaltenen Ton
+# eines anderen Worts landen.
+SETTLE_NEAR_S = 0.35   # so nah an der bisherigen Zeit: sicheres Wort übernimmt die gefundene Zeit
+SETTLE_AGREE = 0.6     # so viele sichere Wörter müssen die bisherige Zuordnung bestätigen, sonst bleibt alles
+SETTLE_MARGIN = 4.0    # weiter weg nur, wenn das Modell das Wort dort mindestens so viel deutlicher hört (log, ~55x)
+SETTLE_OLD_S = 0.2     # Fenster um die bisherige Zeit für diesen Vergleich
+SETTLED = 0            # zuletzt so viele Wörter um mindestens 0,1 s verschoben (für die Anzeige)
+HELD_GAP_S = 1.0       # ab so viel Abstand zum nächsten Wort: Ende des Worts aus der Lautstärke der Gesangsspur
+VOICE_DB = -15.0       # leiser als so viel unter dem lauten Gesang (95. Perzentil) gilt als Pause
+VOICE_GAP_S = 0.12     # so lange muss es leise sein
+
+
+def voice_db(vocals16k: np.ndarray | None) -> np.ndarray | None:
+    """Lautstärke der Gesangsspur je Modell-Schritt (dB unter dem 95. Perzentil)."""
+    if vocals16k is None:
+        return None
+    hop = int(FRAME * 16000)
+    n = len(vocals16k) // hop
+    if n < 3:
+        return None
+    x = np.asarray(vocals16k[:n * hop], np.float64).reshape(n, hop)
+    db = 20 * np.log10(np.sqrt((x ** 2).mean(axis=1)) + 1e-9)
+    return db - np.percentile(db, 95)
+
+
+def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray | None = None) -> tuple[list[str], int]:
+    """Ganzen Text über den ganzen Clip in die Gesangsspur legen. Bestätigen die sicher gefundenen Wörter die bisherige
+    Zuordnung (mindestens 60 % höchstens 0,35 s daneben), gilt für sichere Wörter die gefundene Zeit; weiter als 0,35 s
+    nur, wenn das Modell das Wort dort mindestens 55fach deutlicher hört als an der bisherigen Stelle. Danach das Ende
+    jedes Worts vor einer Lücke über 1 s aus der Lautstärke (gehaltener Ton gegen Pause).
+    Rückgabe (Wörter, Zahl der um mindestens 0,1 s verschobenen)."""
+    items = []
+    for w in words:
+        tm, txt = w.split(":", 1)
+        a, e = (float(x) for x in tm.split("-"))
+        items.append([a, e, txt])
+    toks, word_of, first_tok = [], [], {}
+    for i, it in enumerate(items):
+        ids = vocab.encode(it[2].rstrip(EOL))
+        if ids:
+            first_tok[i] = ids[0]
+        toks += ids
+        word_of += [i] * len(ids)
+    n = logp.shape[0]
+    r = align_line(logp, toks, word_of, 0, n, vocab.blank) if toks else None
+    if r is None:
+        return words, 0
+    first, conf = r
+    sure = [i for i in first if conf[i] >= SURE_LOGP]
+    agree = sum(abs(first[i] * FRAME - items[i][0]) <= SETTLE_NEAR_S for i in sure)
+    if len(sure) < 3 or agree < SETTLE_AGREE * len(sure):
+        return words, 0
+    new = {}
+    for i in sure:
+        t = first[i] * FRAME
+        if abs(t - items[i][0]) > SETTLE_NEAR_S:
+            col = logp[:, first_tok[i]]
+            here = float(col[max(first[i] - 1, 0):first[i] + 2].max())
+            lo = max(int(round((items[i][0] - SETTLE_OLD_S) / FRAME)), 0)
+            hi = min(int(round((items[i][0] + SETTLE_OLD_S) / FRAME)) + 1, n)
+            there = float(col[lo:hi].max()) if hi > lo else -1e9
+            if here < SURE_LOGP or here - there < SETTLE_MARGIN:
+                continue
+        new[i] = t
+    old_a = [it[0] for it in items]
+    moved = 0
+    for i, t in new.items():
+        d = t - items[i][0]
+        moved += abs(d) >= 0.1
+        items[i][1] = max(items[i][1] + d, t + 0.1)
+        items[i][0] = t
+    fixed = sorted(new)
+    # Wörter ohne sichere Zeit: rücken mit, wenn beide festen Nachbarn gleich weit verschoben wurden (die ganze Stelle
+    # lag daneben); sonst (ein Nachbar lag allein falsch, z. B. "I" im gehaltenen "all") bleiben sie
+    for p, q in zip(fixed, fixed[1:]):
+        dp, dq = items[p][0] - old_a[p], items[q][0] - old_a[q]
+        if q - p < 2 or abs(dp - dq) > 0.15:
+            continue
+        for k in range(p + 1, q):
+            f = (old_a[k] - old_a[p]) / max(old_a[q] - old_a[p], 1e-6)
+            d = dp + (dq - dp) * min(max(f, 0.0), 1.0)
+            moved += abs(d) >= 0.1
+            items[k][0] += d
+            items[k][1] += d
+    # und bleiben zwischen ihren festen Nachbarn; sonst gleichmäßig dazwischen
+    for p, q in zip([None] + fixed, fixed + [None]):
+        lo_k = 0 if p is None else p + 1
+        hi_k = len(items) if q is None else q
+        if hi_k <= lo_k:
+            continue
+        ta = items[p][0] if p is not None else None
+        tb = items[q][0] if q is not None else None
+        ts = [items[k][0] for k in range(lo_k, hi_k)]
+        ok = all(x < y for x, y in zip(ts, ts[1:])) and (ta is None or ts[0] > ta + 0.05) and \
+            (tb is None or ts[-1] < tb - 0.05)
+        if ok:
+            continue
+        for m, k in enumerate(range(lo_k, hi_k), 1):
+            if ta is not None and tb is not None:
+                na = ta + m * (tb - ta) / (hi_k - lo_k + 1)
+            elif tb is not None:  # vor dem ersten festen Wort
+                na = max(tb - 0.25 * (hi_k - k), 0.0)
+            else:  # nach dem letzten festen Wort
+                na = max(items[k][0], ta + 0.25 * m)
+            items[k][1] = max(items[k][1] + na - items[k][0], na + 0.1)
+            items[k][0] = na
+    # gehaltener Ton oder Pause: vor einer Lücke über 1 s endet das Wort, wo die Stimme verstummt (sonst stand "ALL"
+    # nur kurz, obwohl es 2,6 s gesungen wurde)
+    if voice is not None:
+        quiet = voice < VOICE_DB
+        need = max(int(round(VOICE_GAP_S / FRAME)), 1)
+        for i, it in enumerate(items):
+            nxt = items[i + 1][0] if i + 1 < len(items) else len(voice) * FRAME
+            if nxt - it[0] <= HELD_GAP_S:
+                continue
+            k0 = int(it[0] / FRAME) + 2
+            k1 = min(int(nxt / FRAME), len(voice))
+            end = nxt - 0.05
+            for k in range(k0, k1):
+                if quiet[k:k + need].all():
+                    end = k * FRAME
+                    break
+            it[1] = round(max(min(end, nxt - 0.05), it[0] + 0.1), 2)
+    out, last = [], -1e9
+    for a, e, txt in items:  # Reihenfolge bleibt, nie zwei Wörter gleichzeitig
+        a = max(a, last + 0.05)
+        out.append(f"{a:.2f}-{max(e, a + 0.1):.2f}:{txt}")
+        last = a
+    return out, moved
 
 
 STRONG_LOGP = -2.0    # sehr deutlicher Ausschlag des Modells für den Wortanfang

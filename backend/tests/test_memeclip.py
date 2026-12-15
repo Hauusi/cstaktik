@@ -347,6 +347,16 @@ def test_lyric_schedule_one_word_at_a_time():
     assert s[3]["end"] == 6.5  # endet, wenn das Wand-Wort beginnt: nie zwei Wörter gleichzeitig
 
 
+def test_lyric_schedule_keeps_held_word_while_sung():
+    """Nutzer-Clip: "ALL" 2,6 s gehalten; stand nur 1,5 s, danach Lücke, obwohl weiter gesungen wurde."""
+    items = [{"a": 4.8, "b": 5.7, "txt": "ALL", "eol": False, "stop": 8.16, "sung": 7.44},
+             {"a": 8.16, "b": 8.6, "txt": "NEED", "eol": False, "stop": 9.0, "sung": 9.2}]
+    s = memeclip.lyric_schedule(items, 15.0)
+    assert s[0]["fade"] and abs(s[0]["end"] - 7.74) < 1e-6  # bis zum Ende des Gesangs, dann ausblenden
+    items[0]["sung"] = 5.0  # kurz gesungen: wie bisher
+    assert abs(memeclip.lyric_schedule(items, 15.0)[0]["end"] - 6.3) < 1e-6
+
+
 def test_silent_mix_is_an_error_not_a_flat_line(tmp_path):
     import subprocess
     f = tmp_path / "still.wav"

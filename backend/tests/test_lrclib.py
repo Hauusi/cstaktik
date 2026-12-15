@@ -111,7 +111,9 @@ def test_refine_word_times_with_recognition():
 
 def test_wall_word_stays_in_one_scene():
     from cstaktik import memeclip
-    assert memeclip.one_scene(1.0, 3.0, [1.4]) == (1.4, 3.0)  # längeres Stück nach dem Schnitt
+    # beginnt immer beim Gesang (Nutzer-Clip: "'CAUSE" stand erst nach dem Schnitt, 0,2 s zu spät)
+    assert memeclip.one_scene(1.0, 3.0, [1.4]) == (1.0, 1.4)
+    assert memeclip.one_scene(1.0, 3.0, [1.2, 2.0]) == (1.0, 1.2)
     assert memeclip.one_scene(1.0, 3.0, [2.5]) == (1.0, 2.5)
     assert memeclip.one_scene(1.0, 3.0, []) == (1.0, 3.0)
 

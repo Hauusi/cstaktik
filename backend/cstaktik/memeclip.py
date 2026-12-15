@@ -541,7 +541,7 @@ def interp_vf() -> str:
     return {"mci": MCI_VF, "blend": f"minterpolate=fps={OUT_FPS}:mi_mode=blend"}.get(INTERP, "null")
 MAX_WORDS = 40
 WALL_MAX_ASPECT = 7.0  # Vorderseite des 3D-Schilds (Breite/Höhe); ob die Wand groß genug ist, prüft wall_text (sonst flach)
-WALL_MIN_S = 0.22  # so lange muss ein Wort an der Wand stehen können
+WALL_MIN_S = 0.28  # so lange muss ein Wort an der Wand stehen können (wie MIN_WORD_S: kürzer nicht lesbar)
 WALL_TEXT = True  # Songtext teils auf Wände legen (wall_text.py)
 WORD_LEAD_S = 0.04  # Text minimal vor dem Gesang: späterer Text fällt eher auf als früherer
 MIN_WORD_S = 0.28  # kürzer steht ein Wort nicht lesbar im Bild
@@ -2320,7 +2320,9 @@ def lyric_schedule(items: list[dict], total: float) -> list[dict]:
         nxt = items[j + 1]["a"] if j + 1 < len(items) else total
         nxt = min(nxt, x.get("stop", nxt))  # nächstes Wort überhaupt (auch an der Wand): nie zwei gleichzeitig
         if x.get("eol") or nxt - x["a"] > 2.5:  # Zeilenende oder lange Pause: länger stehen, dann ausblenden
-            end, fade = min(nxt, max(x["b"], x["a"] + LINE_HOLD_S + FADE_OUT_S), total), True
+            # solange das Wort gesungen wird, bleibt es (Nutzer-Clip 2026-12-15: "ALL" 2,6 s gehalten, stand 1,5 s)
+            held = (x.get("sung") or 0.0) + FADE_OUT_S
+            end, fade = min(nxt, max(x["b"], x["a"] + LINE_HOLD_S + FADE_OUT_S, held), total), True
         else:  # mitten in der Zeile: bleibt, bis das nächste Wort beginnt (keine Lücke, kein Aufpoppen)
             end, fade = min(nxt, total), False
         if end - x["a"] >= 0.12:
@@ -2830,10 +2832,11 @@ def lyric_band() -> int:
 
 
 def one_scene(a: float, b: float, cuts: list[float]) -> tuple[float, float]:
-    """Zeitfenster [a, b] auf das längste Stück ohne Schnitt kürzen."""
-    pts = [a] + sorted(c for c in cuts if a + 0.02 < c < b - 0.02) + [b]
-    best = max(zip(pts, pts[1:]), key=lambda p: p[1] - p[0])
-    return round(best[0], 3), round(best[1], 3)
+    """Zeitfenster [a, b] bis zum ersten Schnitt kürzen: das Wort beginnt immer, wenn es gesungen wird. Vorher galt
+    das längste Stück; Nutzer-Clip 2026-12-15: "'CAUSE" gesungen bei 4,04 s, Schnitt bei 4,22 s, an der Wand erst ab
+    4,22 s. Ist das Stück zu kurz für die Wand (WALL_MIN_S), wird es ein flaches Wort (zur richtigen Zeit)."""
+    cut = min((c for c in cuts if a + 0.02 < c < b - 0.02), default=b)
+    return round(a, 3), round(cut, 3)
 
 
 def png_aspect(path) -> float:
@@ -3667,6 +3670,9 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 lrc_note += f", {n_sure} Wörter per Forced Alignment im Gesang gefunden"
             elif n_sure:
                 lrc_note = f"{n_sure} Wörter per Forced Alignment im Gesang gefunden"
+            if forced.SETTLED:  # Schlussprüfung über den ganzen Clip hat Wörter verschoben
+                lrc_note = (lrc_note + ", " if lrc_note else "") + \
+                    f"{forced.SETTLED} Wörter über den ganzen Gesang nachgezogen"
         except Exception:  # noqa: BLE001 - ohne Feinabstimmung bleibt die bisherige Zuordnung
             pass
     if source == "lrclib" and sung and words:

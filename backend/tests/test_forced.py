@@ -80,3 +80,57 @@ def test_confirm_pushes_echo_words_to_next_heard():
     out, n = forced.confirm(words, lp, _Voc2(), sung)
     t = [float(w.split("-")[0]) for w in out]
     assert n == 1 and abs(t[0] - 5.32) < 0.01 and t[1] == 6.36 and t[2] == 7.28 and t[3] == 8.34
+
+
+class _Voc3:
+    blank = 5
+
+    def encode(self, w):
+        return {"one": [0], "two": [1], "i": [2], "need": [3], "you": [4]}.get(w.rstrip(forced.EOL).lower(), [])
+
+
+def _lp3(peaks, n=250):
+    lp = np.full((n, 6), -12.0)
+    lp[:, 5] = -0.05
+    for t, k in peaks.items():
+        lp[t, k], lp[t, 5] = -0.5, -5.0
+    return lp
+
+
+def test_settle_moves_short_word_out_of_a_held_note():
+    """Nutzer-Clip: "all" gehalten, "I" erst danach gesungen; gezeigt 1,9 s zu früh, keine Stufe durfte es schieben."""
+    lp = _lp3({10: 0, 30: 1, 190: 2, 205: 3, 230: 4})  # one 0,4  two 1,2  I 7,6  need 8,2  you 9,2
+    words = ["0.40-0.60:one", "1.20-1.50:two", "5.80-6.00:I", "8.05-8.40:need", "9.20-9.40:you¶"]
+    voice = np.full(250, -3.0)
+    voice[186:189] = -40.0  # kurze Pause vor "I"
+    out, n = forced.settle(words, lp, _Voc3(), voice)
+    t = [float(w.split("-")[0]) for w in out]
+    assert abs(t[2] - 7.60) < 0.01 and abs(t[3] - 8.20) < 0.01 and t[:2] == [0.40, 1.20] and n == 2
+    assert out[1].startswith("1.20-7.44:")  # "two" gehalten bis zur Pause, nicht bis zum geschätzten Ende
+
+
+def test_settle_keeps_word_where_model_hears_it_there_too():
+    """Weiter als 0,35 s nur, wenn das Wort an der bisherigen Stelle nicht zu hören ist."""
+    lp = _lp3({10: 0, 30: 1, 190: 2, 205: 3, 230: 4})
+    lp[146, 2], lp[146, 5] = -1.0, -5.0  # "I" auch an der bisherigen Stelle 5,84 deutlich
+    words = ["0.40-0.60:one", "1.20-1.50:two", "5.80-6.00:I", "8.10-8.40:need", "9.20-9.40:you¶"]
+    out, _ = forced.settle(words, lp, _Voc3())
+    assert abs(float(out[2].split("-")[0]) - 5.80) < 0.1  # nicht nach 7,6 s
+
+
+def test_settle_changes_nothing_when_text_does_not_fit():
+    """Bestätigen die sicheren Wörter die bisherige Zuordnung nicht, bleibt alles (anderer Text, falsche Stelle)."""
+    lp = _lp3({10: 0, 30: 1, 190: 2, 205: 3, 230: 4})
+    words = ["3.00-3.20:one", "4.00-4.20:two", "5.00-5.20:I", "6.00-6.20:need", "7.00-7.20:you"]
+    assert forced.settle(words, lp, _Voc3()) == (words, 0)
+
+
+def test_settle_moves_unsure_words_with_their_neighbours():
+    """Liegt die ganze Stelle gleich weit daneben, rückt ein unsicheres Wort mit seinen sicheren Nachbarn mit."""
+    lp = _lp3({10: 0, 30: 1, 205: 3, 230: 4})  # "I" ohne Ausschlag (unsicher)
+    words = ["0.40-0.60:one", "0.90-1.10:two", "4.00-4.20:I", "7.90-8.10:need", "9.20-9.40:you\u00b6"]
+    t = [float(w.split("-")[0]) for w in forced.settle(words, lp, _Voc3())[0]]
+    assert abs(t[1] - 1.20) < 0.01 and abs(t[3] - 8.20) < 0.01 and abs(t[2] - 4.30) < 0.01  # beide +0,3: mit
+    words[1] = "1.20-1.40:two"  # Nachbarn uneinig (0 und +0,3): unsicheres Wort bleibt
+    t = [float(w.split("-")[0]) for w in forced.settle(words, lp, _Voc3())[0]]
+    assert t[2] == 4.00
