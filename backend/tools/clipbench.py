@@ -188,6 +188,7 @@ def _dips(env: np.ndarray, t: float) -> bool:
 
 
 FR = 0.02  # Raster der Gesangs-Messung (s)
+REF_TOL = 0.5  # Zeit-Unschärfe der zweiten Erkennung (wie beim Sync: erst darüber ein grober Fehler)
 
 
 def voice(music: str, v0: float, total: float) -> np.ndarray | None:
@@ -263,9 +264,15 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
     # richtigem Text unter die Grenze (Songs 08, 15, 17, 25: Text und Zeiten stimmten, Wörter anders gehört)
     res["heard"] = round(sum(1 for j in pre_tok if j in mp) / len(pre_tok), 2) if len(pre_tok) >= 4 else None
     t_first = min((toks[j][0] for j in pre_tok), default=0.0)
-    # gehört ab knapp vor dem ersten gezeigten Wort: fehlende Wörter davor misst die Abdeckung, nicht der Treffer
-    heard = [w for a, _, w in ref if t_first - 0.25 <= a < drop - 0.2 and w]
-    res["match"] = _lyric_match(meta, [toks[j][1] for j in pre_tok], heard)
+    # gehört ab knapp vor dem ersten gezeigten Wort: fehlende Wörter davor misst die Abdeckung, nicht der Treffer.
+    # Ende des gehörten Texts bis REF_TOL um die Grenze des gezeigten, die beste Übereinstimmung zählt: so weit streuen
+    # die Zeiten der zweiten Erkennung (Song 02: Wort direkt auf dem Drop, CTC-Modell und Tool-Erkennung 5,36/5,34 s,
+    # zweite Erkennung 4,94 s; zählte als gehört, aber nicht gezeigt)
+    cut = drop - 0.2
+    ends = sorted({cut - REF_TOL, cut, cut + REF_TOL} | {a for a, _, _ in ref if abs(a - cut) < REF_TOL})
+    ms = [_lyric_match(meta, [toks[j][1] for j in pre_tok], [w for a, _, w in ref if t_first - 0.25 <= a < e and w])
+          for e in ends]
+    res["match"] = max((x for x in ms if x is not None), default=None)
     if act is not None:
         fr = np.arange(len(act)) * FR
         on = np.zeros(len(act), bool)
