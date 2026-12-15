@@ -861,7 +861,7 @@ def test_sfx_whoosh_on_cuts_riser_only_into_drop():
     assert rms(fx, 5.0, 5.3) > rms(fx, 2.0, 2.3)  # Drop-Schlag größer als ein Kill-Schlag
 
 
-def test_music_gain_short_duck_and_breath_before_drop():
+def test_music_gain_short_duck_and_no_gap_before_drop():
     import numpy as np
 
     sr, n = memeclip.SR_MIX, int(6 * memeclip.SR_MIX)
@@ -869,8 +869,8 @@ def test_music_gain_short_duck_and_breath_before_drop():
     at = lambda t: float(g[int(t * sr)])  # noqa: E731
     assert at(1.1) == pytest.approx(1 - memeclip.KILL_DUCK, abs=0.01)  # beim Kill leicht leiser
     assert at(1.6) == pytest.approx(1.0, abs=0.01)  # nach 0,4 s wieder voll (vorher ~0,8 s um 60 % leiser)
-    assert at(4.0 - memeclip.drop_gap(0.5) / 2) < 0.01  # Atempause vor dem Drop
-    assert at(4.05) == pytest.approx(1.0, abs=0.01)
+    # keine Pause vor dem Drop (Nutzer: "Stopper"; schnitt gehaltene Töne ab)
+    assert min(at(t) for t in (3.8, 3.9, 3.95, 3.99, 4.0, 4.05)) == pytest.approx(1.0, abs=0.01)
     assert (g < 0.7).mean() < 0.06
 
 

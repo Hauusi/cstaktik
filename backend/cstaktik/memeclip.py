@@ -3200,7 +3200,10 @@ def _read_audio(path: str, ss: float | None = None, d: float | None = None):
     return a[: len(a) // 2 * 2].reshape(-1, 2).copy()
 
 
-DROP_GAP_MAX = 0.22   # Atempause vor dem Drop (höchstens, sonst ein halber Schlag)
+# Keine Atempause vor dem Drop mehr (vorher bis 0,22 s Musik ganz weg): Nutzer meldete zweimal einen "Stopper"
+# (Clips 111652, 114325). Gemessen war sie die einzige Stille im ganzen Clip (alles unter −54 dB, 0,19 s) und schnitt
+# einen gehaltenen Ton ab: einmal mittendrin (Gesang danach wieder da), einmal 0,17 s vor seinem Ende.
+DROP_GAP_MAX = 0.0
 DROP_RISER_MAX = 2.0  # Riser in den Drop: ein Takt, höchstens so lang (s)
 KILL_IMPACT = 0.4     # tiefer Schlag auf jedem Kill (vorher 0,6 mit Riser vor jedem Kill)
 WHOOSH = 0.5          # Whoosh an jedem Wisch-Übergang (vorher stumm)
@@ -3227,7 +3230,7 @@ def _whoosh(n: int, rng, peak: int):
 
 def sfx_wave(marks: list[dict], beat: float, cuts: list[float], n: int, seed: int = 7, drop: float | None = None):
     """Effekt-Ton als Samples (mono, Länge n): Whoosh an jedem Wisch-Übergang (``cuts``), tiefer Schlag auf jedem
-    Kill, vor dem Drop ein Riser über einen Takt bis zur Atempause, auf dem Drop ein großer Schlag. Vorher lag vor
+    Kill, vor dem Drop ein Riser über einen Takt bis zum Drop, auf dem Drop ein großer Schlag. Vorher lag vor
     jedem Kill ein anschwellendes Rauschen: gemessen 48 % der Zeit hörbares Rauschen unter der Musik."""
     import numpy as np
 
@@ -3262,8 +3265,8 @@ def sfx_wave(marks: list[dict], beat: float, cuts: list[float], n: int, seed: in
 
 def music_gain(marks: list[dict], game_shots: list[float], total: float, n: int, drop: float | None = None,
                beat: float = 0.5):
-    """Lautstärke der Musik über die Zeit: beim Kill-Schuss kurz leicht abgesenkt, bei jedem Schuss kurz, vor dem
-    Drop eine kurze Pause (`drop_gap`), am Ende aus."""
+    """Lautstärke der Musik über die Zeit: beim Kill-Schuss kurz leicht abgesenkt, bei jedem Schuss kurz, am Ende aus.
+    Die Pause vor dem Drop (`drop_gap`) ist abgeschaltet."""
     import numpy as np
 
     t = np.arange(n, dtype=np.float64) / SR_MIX
@@ -3275,8 +3278,8 @@ def music_gain(marks: list[dict], game_shots: list[float], total: float, n: int,
     for x in game_shots:
         dips += np.exp(-(((t - (x + 0.03)) / (SHOT_DIP_S / 2)) ** 2))
     g = np.maximum(0.25, 1 - KILL_DUCK * np.minimum(1, duck) - SHOT_DIP * np.minimum(1, dips))
-    if drop is not None and drop > 0.5:  # Atempause vor dem Drop: Musik kurz weg, dann knallt der Drop rein
-        gap = drop_gap(beat)
+    gap = drop_gap(beat)
+    if drop is not None and drop > 0.5 and gap > 0:  # Atempause vor dem Drop (abgeschaltet, DROP_GAP_MAX)
         g *= 1 - np.clip((t - (drop - gap)) / 0.015, 0, 1) * np.clip((drop - t) / 0.015, 0, 1)
     g *= np.clip((total - t) / 0.12, 0, 1)  # am Ende kurz ausblenden
     return g.astype(np.float32)
