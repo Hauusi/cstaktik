@@ -369,6 +369,37 @@ def test_silent_mix_is_an_error_not_a_flat_line(tmp_path):
     assert memeclip.level_chain(str(g)).startswith("highpass=f=20,")
 
 
+def test_level_mix_keeps_true_peak_after_aac(tmp_path):
+    """Messung 2026-12-15: Limiter bei 48 kHz, danach AAC, hob Schüsse über 0 dBTP (Testmischung +2,3 dBTP). Rauschstöße
+    nach leisem Ton (wie Schüsse) müssen auch nach der Kodierung unter TP_MAX bleiben (mit dem alten Weg: +2,5)."""
+    import subprocess
+    f = tmp_path / "schuss.wav"
+    expr = "if(lt(mod(t\\,0.5)\\,0.05)\\,2*random(0)-1\\,0.05*sin(2*PI*220*t))"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"aevalsrc={expr}:d=4:s=48000:c=stereo", str(f)],
+                   check=True)
+    out = tmp_path / "o.wav"
+    tp = memeclip.level_mix(str(f), str(out))
+    assert tp is not None and tp <= memeclip.TP_MAX
+    enc = tmp_path / "o.m4a"  # so wie im Video kodiert
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-c:a", "aac", "-b:a", memeclip.AUDIO_RATE, str(enc)],
+                   check=True)
+    assert memeclip.true_peak(str(enc)) <= memeclip.TP_MAX
+    assert not list(tmp_path.glob("*.probe.m4a"))
+
+
+def test_level_mix_lowers_limit_by_the_overshoot(tmp_path, monkeypatch):
+    import subprocess
+    f = tmp_path / "ton.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=1:sample_rate=48000", str(f)],
+                   check=True)
+    seen, tps = [], iter([0.5, -1.2])
+    orig = memeclip.level_chain
+    monkeypatch.setattr(memeclip, "level_chain", lambda p, **k: seen.append(k["limit_db"]) or orig(p, **k))
+    monkeypatch.setattr(memeclip, "true_peak", lambda p: next(tps))
+    assert memeclip.level_mix(str(f), str(tmp_path / "o.wav")) == -1.2
+    assert seen == [memeclip.LIMIT_DB, memeclip.LIMIT_DB - (0.5 - memeclip.TP_MAX + 0.2)]
+
+
 def test_mix_audio_python_not_silent(tmp_path):
     import subprocess
     import numpy as np
@@ -593,6 +624,28 @@ def test_emph_after_drop_one_strong_word_per_line():
     e = memeclip.emph_after_drop(ws, 8.0)
     assert {ws[j]["txt"] for j in e} == {"cannibal", "whenever"} or {ws[j]["txt"] for j in e} == {"cannibal", "pretty"}
     assert all(r == 0 and need == 1 for _, r, need in e.values())
+
+
+def test_emph_after_drop_long_line_gets_a_word_per_section():
+    """Nutzer-Clip: Zeile nach dem Drop 4,2 s lang, gezeigt nur "BEAT", davor 4,2 s kein Text trotz Gesang."""
+    def w(t, a, eol=False, held=0.2):
+        return {"txt": t, "a": a, "b": a + 0.3, "sung": a + held, "next": a + 0.3, "eol": eol}
+
+    ws = [w("I", 7.76), w("need", 8.24, held=1.0), w("is", 9.72), w("a", 9.92), w("beauty", 10.12), w("and", 11.04),
+          w("a", 11.56), w("beat", 11.96, True, 0.9)]
+    e = memeclip.emph_after_drop(ws, 7.667)
+    assert [ws[j]["txt"] for j in sorted(e)] == ["need", "beat"]
+    sub = ws[4:]  # kurze Zeile (1,84 s): ein Wort
+    assert [sub[j]["txt"] for j in memeclip.emph_after_drop(sub, 7.667)] == ["beat"]
+
+
+def test_fillers_include_short_forms():
+    """Nutzer-Clip: "IT'S" war das betonte Wort der letzten Zeile; Kurzformen sind Füllwörter wie die vollen."""
+    assert all(memeclip.filler(x) for x in ["It's", "'bout", "IT\u2019S", "ya", "'cause", "gonna", "the"])
+    assert not any(memeclip.filler(x) for x in ["beauty", "complete", "cannibal", "need"])
+    ws = [{"txt": t, "a": a, "b": a + 0.3, "sung": a + 0.3, "next": a + 0.3, "eol": e}
+          for t, a, e in [("It's", 19.0, False), ("all", 19.44, False), ("'bout", 20.09, False), ("you", 20.33, True)]]
+    assert memeclip.emph_after_drop(ws, 7.667) == {}
 
 
 def test_plan_clean_dynamic_kill_on_strongest_accent():

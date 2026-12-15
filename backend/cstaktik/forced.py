@@ -298,7 +298,8 @@ def voice_db(vocals16k: np.ndarray | None) -> np.ndarray | None:
 def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray | None = None) -> tuple[list[str], int]:
     """Ganzen Text über den ganzen Clip in die Gesangsspur legen. Bestätigen die sicher gefundenen Wörter die bisherige
     Zuordnung (mindestens 60 % höchstens 0,35 s daneben), gilt für sichere Wörter die gefundene Zeit; weiter als 1 s
-    nur für ein einzelnes Wort, dessen sichere Nachbarn nicht auch so weit springen. Wahrscheinliche Wörter (≥ −8) zwischen zwei
+    nur für ein einzelnes Wort zwischen zwei sicheren Nachbarn, die nicht auch so weit springen. Sicher heißt: der
+    Wortanfang ist deutlich (≥ −6). Wahrscheinliche Wörter (≥ −8) zwischen zwei
     übernommenen bis 1 s. Danach das Ende jedes Worts vor einer Lücke über 1 s aus der Lautstärke (gehaltener Ton
     gegen Pause).
     Rückgabe (Wörter, Zahl der um mindestens 0,1 s verschobenen)."""
@@ -307,16 +308,22 @@ def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray |
         tm, txt = w.split(":", 1)
         a, e = (float(x) for x in tm.split("-"))
         items.append([a, e, txt])
-    toks, word_of = [], []
+    toks, word_of, first_tok = [], [], {}
     for i, it in enumerate(items):
         ids = vocab.encode(it[2].rstrip(EOL))
+        if ids:
+            first_tok[i] = ids[0]
         toks += ids
         word_of += [i] * len(ids)
     n = logp.shape[0]
     r = align_line(logp, toks, word_of, 0, n, vocab.blank) if toks else None
     if r is None:
         return words, 0
-    first, conf = r
+    first, _ = r
+    # Sicherheit am Wortanfang (der bestimmt die gezeigte Zeit), nicht der beste Wert über alle Wortteile: Nutzer-Clip
+    # 2026-12-15 (2): "it's" wurde nirgends deutlich gehört (Anfang "▁it" überall unter −9), sein "s" passte aber auf
+    # das gehaltene "complete" (−5,2) und hätte das Wort 3,3 s zu früh gesetzt
+    conf = {i: float(logp[max(f - 1, 0):f + 2, first_tok[i]].max()) for i, f in first.items()}
     sure = [i for i in first if conf[i] >= SURE_LOGP]
     agree = sum(abs(first[i] * FRAME - items[i][0]) <= SETTLE_NEAR_S for i in sure)
     if len(sure) < 3 or agree < SETTLE_AGREE * len(sure):
@@ -330,8 +337,9 @@ def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray |
     new = {}
     for k, i in enumerate(order):
         if abs(d_of[i]) > SETTLE_FAR_S:
+            # nur zwischen zwei sicheren Nachbarn, die beide nicht weit springen (am Rand fehlt die Begrenzung)
             nb = [order[m] for m in (k - 1, k + 1) if 0 <= m < len(order)]
-            if any(abs(d_of[j]) > SETTLE_FAR_S for j in nb):
+            if len(nb) < 2 or any(abs(d_of[j]) > SETTLE_FAR_S for j in nb):
                 continue
         new[i] = first[i] * FRAME
     # wahrscheinliche Wörter (Ausschlag schwächer, z. B. Anfang eines gehaltenen Tons): zwischen zwei übernommenen

@@ -134,3 +134,20 @@ def test_settle_moves_unsure_words_with_their_neighbours():
     words[1] = "1.20-1.40:two"  # Nachbarn uneinig (0 und +0,3): unsicheres Wort bleibt
     t = [float(w.split("-")[0]) for w in forced.settle(words, lp, _Voc3())[0]]
     assert t[2] == 4.00
+
+
+class _Voc4:
+    blank = 5
+
+    def encode(self, w):
+        return {"one": [0], "two": [1], "its": [2, 3], "you": [4]}.get(w.rstrip(forced.EOL).lower(), [])
+
+
+def test_settle_judges_a_word_by_its_start():
+    """Nutzer-Clip: "it's" nirgends deutlich ("▁it" < −9), nur sein "s" passte auf das gehaltene "complete" davor.
+    Sicherheit zählt am Wortanfang: das Wort bleibt, statt 3,3 s zu früh zu springen."""
+    lp = _lp3({10: 0, 30: 1, 60: 3, 230: 4})
+    lp[:, 2] = -9.0  # Anfang von "its" überall schwach
+    words = ["0.40-0.60:one", "1.20-1.50:two", "8.00-8.20:its", "9.20-9.40:you¶"]
+    out, _ = forced.settle(words, lp, _Voc4())
+    assert out[2].startswith("8.00-")

@@ -1814,6 +1814,19 @@ would should will wont won't don't dont can't cant got get let lets let's up out
 ich du er sie es wir ihr mich dich sich mir dir uns euch der die das den dem des ein eine einen einem einer und oder
 aber so zu im in an am auf aus bei mit nach von vor für fur ist bin bist sind war hab habe hat nicht kein keine ja
 nein doch noch nur schon auch wie was wer wo wenn dann denn als""".split())
+# Kurzformen wie die vollen Füllwörter (Nutzer-Clip 2026-12-15: "IT'S" war das betonte Wort der letzten Zeile;
+# "about" stand schon in der Liste, "'bout" nicht)
+STOPWORDS |= set("""it's that's what's there's here's he's she's we're you're they're i'll you'll we'll they'll he'll
+she'll i've you've we've they've i'd you'd he'd she'd we'd they'd isn't aren't wasn't weren't didn't doesn't haven't
+hasn't hadn't wouldn't couldn't shouldn't ain't because until gonna wanna gotta""".split())
+CLIPPED = {"'bout": "about", "'cause": "because", "'cuz": "because", "cuz": "because", "ya": "you", "'em": "them",
+           "'til": "until", "til": "until"}
+
+
+def filler(txt: str) -> bool:
+    """Füllwort (nie betonen, nach dem ersten Kill weglassen)? Auch Kurzformen ("'bout", "it's", "ya")."""
+    w = "".join(c for c in txt.lower().replace("\u2019", "'") if c.isalnum() or c == "'")
+    return CLIPPED.get(w, w) in STOPWORDS
 
 
 def story_keep(ws: list[dict], first_kill: float | None) -> set[int]:
@@ -1832,7 +1845,7 @@ def story_keep(ws: list[dict], first_kill: float | None) -> set[int]:
             continue
         word = "".join(c for c in txt.lower() if c.isalnum() or c == "'")
         held = max((x.get("sung") or x["a"]) - x["a"], 0.0)
-        content = word not in STOPWORDS and len(word.replace("'", "")) >= 4
+        content = not filler(word) and len(word.replace("'", "")) >= 4
         if x.get("eol") or held >= 0.35 or content:
             sc = held + (0.5 if x.get("eol") else 0) + (0.3 if content else 0) + len(word) * 0.02
             if keep and x["a"] - ws[keep[-1]]["a"] < 0.3 and score[keep[-1]] < 9.0:
@@ -1848,15 +1861,24 @@ LINE_INTRO_MAX = 0      # ganze Zeilen am Anfang: aus (Nutzer: "wirkt wie ein Ge
 LINE_INTRO_WORDS = 7    # längere Zeilen nicht als ganze Zeile (zu klein zu lesen)
 
 
+EMPH_SPAN_S = 2.5  # nach dem Drop: so lange höchstens gesungener Text je betontem Wort (so lange steht eins höchstens)
+EMPH_GAP_S = 1.0   # zwei betonte Wörter mindestens so weit auseinander (sonst ist das erste nicht lesbar)
+
+
 def emph_after_drop(ws: list[dict], t_drop: float) -> dict[int, tuple[int, int, int]]:
     """Nach dem Drop je Songzeile nur das stärkste Wort (gezogen, Inhaltswort, Länge, Zeilenende; keine Füllwörter),
-    als Kandidat für ein Wand-Schild (Gruppe ab 1000, damit sie nicht mit text_plan kollidiert)."""
+    als Kandidat für ein Wand-Schild (Gruppe ab 1000, damit sie nicht mit text_plan kollidiert). Lange Zeilen werden
+    in gleich lange Abschnitte bis EMPH_SPAN_S geteilt, je Abschnitt ein Wort (Nutzer-Clip 2026-12-15: Zeile "I need
+    is a beauty and a beat" 4,2 s lang, gezeigt nur "BEAT", 7,75-11,96 s ohne Text bei durchgehendem Gesang)."""
+    import math
+
     out: dict[int, tuple[int, int, int]] = {}
     line: list[int] = []
     g = 1000
+    last = None  # zuletzt betontes Wort (auch aus der Zeile davor)
 
     def flush():
-        nonlocal g
+        nonlocal g, last
         if not line:
             return
 
@@ -1866,12 +1888,22 @@ def emph_after_drop(ws: list[dict], t_drop: float) -> dict[int, tuple[int, int, 
             held = max((x.get("sung") or x["a"]) - x["a"], 0.0)
             return held + min(len(w), 8) * 0.06 + (0.2 if x.get("eol") else 0.0)
 
-        cands = [j for j in line
-                 if (w := "".join(c for c in ws[j]["txt"].lower() if c.isalnum() or c == "'")) not in STOPWORDS
-                 and len(w) >= 3]
-        if cands:
-            out[max(cands, key=score)] = (g, 0, 1)
-            g += 1
+        def content(j):
+            w = "".join(c for c in ws[j]["txt"].lower() if c.isalnum() or c == "'")
+            return not filler(w) and len(w) >= 3
+
+        t0, t1 = ws[line[0]]["a"], ws[line[-1]]["a"]
+        parts = max(1, math.ceil((t1 - t0) / EMPH_SPAN_S - 1e-9))
+        step = (t1 - t0) / parts if parts > 1 else 0.0
+        for p in range(parts):
+            lo, hi = t0 + p * step, (t0 + (p + 1) * step if p + 1 < parts else 1e9)
+            cands = [j for j in line if lo - 1e-9 <= ws[j]["a"] < hi and content(j)]
+            if last is not None:
+                cands = [j for j in cands if ws[j]["a"] - ws[last]["a"] >= EMPH_GAP_S]
+            if cands:
+                last = max(cands, key=score)
+                out[last] = (g, 0, 1)
+                g += 1
         line.clear()
 
     for j, x in enumerate(ws):
@@ -1922,12 +1954,12 @@ def text_plan(ws: list[dict], first_kill: float | None, t_drop: float) -> tuple[
             x = ws[j]
             w = "".join(c for c in x["txt"].lower() if c.isalnum() or c == "'")
             held = max((x.get("sung") or x["a"]) - x["a"], 0.0)
-            return (held + (0.3 if w not in STOPWORDS else -1.0) + min(len(w), 8) * 0.06
+            return (held + (0.3 if not filler(w) else -1.0) + min(len(w), 8) * 0.06
                     + (0.2 if x.get("eol") else 0.0))
 
         def content(j):  # Füllwörter ("the", "to") nie betonen, auch nicht als Ersatz
             w = "".join(c for c in ws[j]["txt"].lower() if c.isalnum() or c == "'")
-            return w not in STOPWORDS and len(w) >= 3
+            return not filler(w) and len(w) >= 3
 
         ranked = sorted((j for j in ln if content(j)), key=score, reverse=True)
         if not ranked:
@@ -2195,6 +2227,7 @@ ECHO_PX = 5  # farbiges Echo hinter dem Wort (Vorbild: grüner/pinker Versatz), 
 ECHO_IN_PX = 22
 ECHO_COLS = [(0, 230, 118), (255, 46, 170), (40, 120, 255)]  # grün, pink, blau (je Wort im Wechsel)
 EMPH_FILL = (255, 214, 10)  # betonte Wörter gelb mit Leuchten (Vorbild "WHOA-OH")
+EMPH_EDGE = (40, 20, 0, 200)  # dazu ein enger dunkler Rand (Lesbarkeit auf hellem Grund)
 FLICKER = (0.55, 0.3)  # lang stehendes Zeilenende: ab 0,55 s für 0,3 s Farbwechsel (Vorbild "CAREFULLY")
 FADE_IN_S = 0.08  # Wort blendet so schnell ein (statt hart zu erscheinen)
 BLUR_OUT_PX = 10  # so verschwommen wird ein Wort beim Ausblenden am Zeilenende
@@ -2282,7 +2315,8 @@ def _fx_frame(st: dict, fx: str | None, tau: float, dur: float, width: int, heig
         red = tau >= ZOOM_S + ZOOM_RED_S
         return _word_frame(st["t"], st["font"], width, height, ZOOM_RED if red else ZOOM_GREY,
                            (120, 0, 0, 170) if red else (0, 0, 0, 150), st["echo"], ECHO_PX, False)
-    fr = _word_frame(st["t"], st["font"], width, height, fill, st["glow"], st["echo"], echo_px, split)
+    fr = _word_frame(st["t"], st["font"], width, height, fill, st["glow"], st["echo"], echo_px, split,
+                     edge=st.get("edge"))
     if fx != "echo":
         return fr
     out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -2393,7 +2427,7 @@ def _line_frame(lay: dict, k: int, p: float, dark: bool, width: int, height: int
 
 
 def _word_frame(t: str, font, width: int, height: int, fill: tuple, glow: tuple, echo: tuple | None,
-                echo_px: float, split: bool = False, scale: float = 1.0):
+                echo_px: float, split: bool = False, scale: float = 1.0, edge: tuple | None = None):
     """Ein Wort, mittig in der Spur: weicher Schein/Schatten, farbiges Echo (versetzte Kopie), Schrift. ``split``:
     beim Erscheinen zwei Echos (links pink, rechts grün) wie ein Farb-Glitch. ``scale``: Vergrößerung."""
     from PIL import Image, ImageDraw, ImageFilter
@@ -2407,6 +2441,11 @@ def _word_frame(t: str, font, width: int, height: int, fill: tuple, glow: tuple,
     sh = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     ImageDraw.Draw(sh).text((x, y + size * 0.04), t, font=font, fill=glow)
     im.alpha_composite(sh.filter(ImageFilter.GaussianBlur(max(size // 14, 3))))
+    if edge:  # enger dunkler Rand unter dem Leuchten: helle Schrift bleibt auf hellem Grund lesbar
+        e = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        sw = max(size // 30, 2)
+        ImageDraw.Draw(e).text((x, y + size * 0.03), t, font=font, fill=edge, stroke_width=sw, stroke_fill=edge)
+        im.alpha_composite(e.filter(ImageFilter.GaussianBlur(max(size // 28, 2))))
     d = ImageDraw.Draw(im)
     if split and echo_px:
         d.text((x - echo_px, y), t, font=font, fill=ECHO_COLS[1] + (210,))
@@ -2569,6 +2608,8 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
             fill, glow = ((17, 17, 17), (255, 255, 255, 80)) if dark else ((255, 255, 255), (0, 0, 0, 170))
         style = {"t": t, "font": font, "fill": fill, "glow": glow, "echo": ECHO_COLS[len(words) % len(ECHO_COLS)],
                  "fx": fxs[len(words)]}
+        if x.get("emph"):  # gelb hatte nur gelbes Leuchten: auf Sand/hellen Wänden Kontrast bis 1,7:1 (Nutzer-Clip
+            style["edge"] = EMPH_EDGE  # 2026-12-15, 13 von 25 Bildern unter 3:1); weiße Wörter haben einen Schatten
         words.append((x, style, None, size))
     proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{width}x{height}",
                              "-r", str(fps), "-i", "-", "-c:v", "qtrle", str(path)], stdin=subprocess.PIPE)
@@ -2639,7 +2680,7 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
             if key not in cache:
                 fr = (_fx_frame(st, fx, tau, dur, width, height, fill, echo_px, split) if fx else
                       _word_frame(st["t"], st["font"], width, height, fill, st["glow"], st["echo"], echo_px, split,
-                                  scale))
+                                  scale, edge=st.get("edge")))
                 if blur > 0:
                     fr = fr.filter(ImageFilter.GaussianBlur(blur))
                 if alpha < 1.0:
@@ -3088,19 +3129,58 @@ def render_workers() -> int:
     return max(1, min(4, os.cpu_count() or 1))
 
 
-def level_chain(path: str, target: float = None) -> str:
-    """Lautheit messen und gleichmäßig auf das Ziel anheben, Spitzen hart begrenzen (−1 dBFS). Anders als loudnorm im
-    Normalbetrieb bleibt die Dynamik erhalten (Schüsse stechen heraus)."""
-    import re
-
+def level_chain(path: str, target: float = None, limit_db: float = None, lu: float = None) -> str:
+    """Lautheit messen und gleichmäßig auf das Ziel anheben, Spitzen hart begrenzen (``limit_db``). Anders als loudnorm
+    im Normalbetrieb bleibt die Dynamik erhalten (Schüsse stechen heraus)."""
     target = TARGET_LUFS if target is None else target
-    lu = loudness(path)
+    limit_db = LIMIT_DB if limit_db is None else limit_db
+    lu = loudness(path) if lu is None else lu
     if lu is not None and lu < SILENT_LUFS:
         raise ValueError(f"Die gemischte Tonspur ist fast still ({lu:.0f} LUFS). Bitte melden; unter dem Fehler stehen "
                          f"die Pegel von Spielton und Musik." + (f" {AUDIO_NOTE}" if AUDIO_NOTE else ""))
     gain = max(min(target - lu, 24.0), -24.0) if lu is not None else 0.0
     # highpass: Gleichspannungsversatz entfernen (sonst wird er mit verstärkt, gesehen als stumme "flache Linie")
-    return f"highpass=f=20,volume={gain:.2f}dB,alimiter=limit=0.89:attack=1:release=60:level=0,aresample=48000"
+    # Limiter mit 4-facher Abtastung: so sieht er auch Spitzen zwischen den Abtastwerten (True Peak). Bei 48 kHz ließ
+    # er sie durch: Testmischung 2026-12-15 nach dem Limiter −2,05 dBFS, aber +0,2 dBTP.
+    lim = 10 ** (limit_db / 20)
+    return (f"highpass=f=20,volume={gain:.2f}dB,aresample={SR_MIX * 4},"
+            f"alimiter=limit={lim:.4f}:attack=5:release=60:level=0,aresample={SR_MIX}")
+
+
+LIMIT_DB = -2.0  # Grenze des Limiters (Start); level_mix senkt sie, falls der kodierte Ton TP_MAX überschreitet
+TP_MAX = -1.0  # höchster True Peak im fertigen Ton (übliche Vorgabe für verlustbehaftete Abgabe, Plattformen kodieren neu)
+AUDIO_RATE = "256k"  # AAC-Bitrate des fertigen Videos
+
+
+def true_peak(path: str) -> float | None:
+    """True Peak (dBTP, 4-fach überabgetastet nach EBU R128) einer Datei, None wenn nicht messbar."""
+    import re
+
+    err = subprocess.run(["ffmpeg", "-nostats", "-i", path, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    m = re.findall(r"Peak:\s+(-?[\d.]+|-inf) dBFS", err)
+    return float(m[-1]) if m and m[-1] != "-inf" else None
+
+
+def level_mix(mix: str, out: str, tries: int = 3) -> float | None:
+    """Mischung auf die Ziel-Lautheit bringen (out: WAV) und prüfen, was nach der AAC-Kodierung ankommt. Der
+    AAC-Kodierer hebt Spitzen an, unvorhersehbar je nach Material (Messung 2026-12-15 an 6 Mischungen, Limiter bei
+    −2 dBFS: fertig −1,5 bis +1,5 dBTP; ein Schuss nach Stille kam von 0,57 auf 0,99). Darum wird probeweise kodiert
+    (derselbe Kodierer, dieselbe Bitrate, gleiches Ergebnis wie im Video), gemessen und die Grenze bei Bedarf um den
+    Überschuss gesenkt. Gibt den True Peak des kodierten Tons zurück."""
+    lu = loudness(mix)
+    limit, tp = LIMIT_DB, None
+    probe = str(out) + ".probe.m4a"
+    for _ in range(tries):
+        _run(["ffmpeg", "-v", "error", "-y", "-i", str(mix), "-af", level_chain(str(mix), lu=lu, limit_db=limit),
+              "-c:a", "pcm_f32le", str(out)])
+        _run(["ffmpeg", "-v", "error", "-y", "-i", str(out), "-c:a", "aac", "-b:a", AUDIO_RATE, probe])
+        tp = true_peak(probe)
+        if tp is None or tp <= TP_MAX:
+            break
+        limit -= tp - TP_MAX + 0.2
+    Path(probe).unlink(missing_ok=True)
+    return tp
 
 
 SILENT_LUFS = -45.0  # leiser als das: Tonspur gilt als stumm
@@ -3844,14 +3924,14 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
               "Musik": loudness(music, music_ss, total), "Mischung": loudness(str(mix))}
         AUDIO_NOTE = ", ".join(f"{k} {v:.0f} LUFS" if v is not None else f"{k} nicht messbar" for k, v in lv.items())
         mix2 = tmp / "mix2.wav"
-        _run(["ffmpeg", "-v", "error", "-y", "-i", str(mix), "-af", level_chain(str(mix)), "-c:a", "pcm_f32le", str(mix2)])
+        level_mix(str(mix), str(mix2))
         fc = fc.replace("[LOOPIN]", f"[{k}:v]")  # Schleifenbild ist der letzte Eingang
         ins += ["-loop", "1", "-framerate", str(OUT_FPS), "-t", f"{total:.3f}", "-i", str(first_png)]
         ins_music = ["-i", str(mix2)]  # fertig gemischter Ton (Eingang n)
         _run(["ffmpeg", "-v", "error", "-y", *ins[:2 * n], *ins_music, *ins[2 * n:],
               "-filter_complex", fc, "-map", "[v]", "-map", f"{n}:a", "-t", str(total),
               "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(OUT_FPS),
-              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(base_path(out))])
+              "-c:a", "aac", "-b:a", AUDIO_RATE, "-movflags", "+faststart", str(base_path(out))])
         # Songtext getrennt darüberlegen: Video ohne Text + Wörter werden gespeichert, damit der Nutzer das Timing am
         # fertigen Video nachjustieren kann, ohne alles neu zu schneiden (apply_lyrics mit Versatz)
         lyr = {"flat": flat_items if (font and words) else [], "walls": [

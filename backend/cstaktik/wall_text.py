@@ -835,12 +835,23 @@ def viewmodel_mask(d: np.ndarray, r0: int = 0, r1: int | None = None) -> np.ndar
     r1 = d.shape[0] if r1 is None else r1
     k = 4  # Zusammenhang auf einem Viertel der Auflösung prüfen (schnell genug)
     small = d[::k, ::k] > VIEW_NEAR - 0.04
-    comp = _reach_bottom(small, max(1, int(small.shape[0] * VIEW_BOTTOM)))
+    rows = max(1, int(small.shape[0] * VIEW_BOTTOM))
+    comp = _reach_bottom(small, rows)
+    # Nahes, das vom oberen Bildrand bis in den Textbereich reicht, ist eine Wand oder Kante, keine Waffe (Waffe und
+    # Hände hängen nur von unten ins Bild). Nutzer-Clip 2026-12-15: Wand links von oben bis unten galt als Waffe, das
+    # "I'" von "I'M COMING" stand dahinter und fehlte. Nur bis zum Ende des Textbereichs suchen, sonst läuft die Suche
+    # über den nahen Boden unten in die Waffe.
+    upto = min(small.shape[0], -(-r1 // k) + 1)
+    top = _reach_bottom(small[:upto][::-1], rows)[::-1] if upto > rows else None
+    if top is not None:
+        comp[:upto] &= ~top
     grow = comp.copy()  # eine Zelle Rand dazu, sonst schneidet das grobe Raster feine Klingenkanten ab
     grow[1:] |= comp[:-1]
     grow[:-1] |= comp[1:]
     grow[:, 1:] |= comp[:, :-1]
     grow[:, :-1] |= comp[:, 1:]
+    if top is not None:  # der Rand darf nicht zurück auf die Wand wachsen
+        grow[:upto] &= ~top
     comp = np.repeat(np.repeat(grow, k, 0), k, 1)[: d.shape[0], : d.shape[1]]
     band = d[r0:r1]
     med = np.median(band, axis=1, keepdims=True)

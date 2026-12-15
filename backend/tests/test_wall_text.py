@@ -134,3 +134,15 @@ def test_viewmodel_mask_blade_not_floor_or_wall():
     assert m[0:10, :].max() == 0  # über der Klinge nichts
     flo = np.clip((y - 0.5) * 1.8, 0, 1) * np.ones((1, n))
     assert wt.viewmodel_mask(flo.astype(np.float32), 0, n).max() == 0  # nur Boden: keine Waffe
+
+
+def test_viewmodel_mask_ignores_near_wall_from_top():
+    """Nutzer-Clip: nahe Wand am linken Rand von oben bis unten galt als Waffe, "I'" von "I'M COMING" fehlte.
+    Nahes, das vom oberen Bildrand kommt, ist keine Waffe; die Klinge daneben bleibt erkannt."""
+    n = 128
+    d = np.zeros((n, n), np.float32)
+    d[:, :30] = 0.95  # Wand links, ganze Höhe
+    d[25:, 90:100] = 0.97  # Klinge von unten
+    m = wt.viewmodel_mask(d, 10, 60)
+    assert m[:, :32].max() == 0
+    assert m[30 - 10:60 - 10, 92:98].min() > 0.9
