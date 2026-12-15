@@ -421,6 +421,16 @@ def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray |
 STRONG_LOGP = -2.0    # sehr deutlicher Ausschlag des Modells für den Wortanfang
 STRONG_AGREE_S = 0.3  # Whisper hörte dasselbe Wort so nah daran
 STRONG_RANGE_S = 3.5  # so weit darf ein so bestätigtes Wort von der bisherigen Schätzung liegen
+SAME_SIM = 0.8        # so ähnlich muss das von Whisper gehörte Wort als Ganzes sein (Testbank Song 05: mit Vergleich
+                      # nur des Wortanfangs bestätigte "rap" aus der nächsten Zeile ein längeres Wort, das mit denselben
+                      # Buchstaben beginnt; die Zeile rückte 2,3 s zu spät, obwohl Whisper das Wort richtig hörte)
+
+
+def _same(a: str, b: str) -> bool:
+    """Dasselbe Wort (ganz verglichen, kleine Hörfehler erlaubt)."""
+    import difflib
+
+    return bool(a) and bool(b) and (a == b or difflib.SequenceMatcher(None, a, b).ratio() >= SAME_SIM)
 
 
 def _norm(w: str) -> str:
@@ -461,8 +471,7 @@ def confirm(words: list[str], logp: np.ndarray, vocab: Vocab, sung: list[str] | 
             ts = t * FRAME
             if ts <= lo_t:
                 continue
-            if not any(abs(rt - ts) <= STRONG_AGREE_S and (rw == nw or rw.startswith(nw[:4]) or nw.startswith(rw[:4]))
-                       for rt, rw in rec if len(rw) >= 3):
+            if not any(abs(rt - ts) <= STRONG_AGREE_S and _same(rw, nw) for rt, rw in rec if len(rw) >= 3):
                 continue
             if best is None or abs(ts - it[0]) < abs(best - it[0]):
                 best = ts
@@ -485,7 +494,7 @@ def confirm(words: list[str], logp: np.ndarray, vocab: Vocab, sung: list[str] | 
             if items[m][0] >= last + 0.15:
                 break
             mw = _norm(items[m][2].rstrip(EOL).strip("(),.!?"))
-            nxt = [rt for rt, rw in rec if rt >= last + 0.15 and rw and (rw == mw or rw.startswith(mw[:4]) and len(mw) >= 4)]
+            nxt = [rt for rt, rw in rec if rt >= last + 0.15 and _same(rw, mw)]
             new = min(nxt) if nxt and min(nxt) - last <= 1.5 else last + 0.25
             items[m][1] += new - items[m][0]
             items[m][0] = new

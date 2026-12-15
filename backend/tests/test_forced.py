@@ -82,6 +82,28 @@ def test_confirm_pushes_echo_words_to_next_heard():
     assert n == 1 and abs(t[0] - 5.32) < 0.01 and t[1] == 6.36 and t[2] == 7.28 and t[3] == 8.34
 
 
+class _VocPrefix:
+    blank = 3
+
+    def encode(self, w):
+        return {"zorbity": [0, 1], "zor": [0], "wal": [2]}.get(w.rstrip(forced.EOL).lower(), [])
+
+
+def test_confirm_needs_same_whole_word():
+    """Testbank Song 05: kürzeres Wort mit gleichem Anfang aus der nächsten Zeile (Platzhalter "zor") bestätigte
+    "zorbity" 2,3 s zu spät; Whisper hörte "zorbity" an der richtigen Stelle. Kein Verschieben."""
+    lp = np.full((250, 4), -8.0)
+    lp[:, 3] = -0.05
+    lp[194, 0], lp[194, 3] = -0.2, -5.0  # 194 x 0,04 = 7,76 s: deutlicher Ausschlag nur für den Wortanfang
+    words = ["5.14-5.26:wal", "5.42-5.72:zorbity", "7.40-7.70:wal¶"]
+    sung = ["5.14-5.26:wal", "5.42-5.72:zorbity", "7.76-7.96:zor"]
+    out, n = forced.confirm(words, lp, _VocPrefix(), sung)
+    assert n == 0 and out[1].startswith("5.42")
+    # dasselbe Wort, nur leicht anders gehört: bestätigt weiter
+    out2, n2 = forced.confirm(words, lp, _VocPrefix(), ["7.76-7.96:zorbitty"])
+    assert n2 == 1 and abs(float(out2[1].split("-")[0]) - 7.76) < 0.01
+
+
 class _Voc3:
     blank = 5
 
