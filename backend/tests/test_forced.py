@@ -109,13 +109,13 @@ def test_settle_moves_short_word_out_of_a_held_note():
     assert out[1].startswith("1.20-7.44:")  # "two" gehalten bis zur Pause, nicht bis zum geschätzten Ende
 
 
-def test_settle_keeps_word_where_model_hears_it_there_too():
-    """Weiter als 0,35 s nur, wenn das Wort an der bisherigen Stelle nicht zu hören ist."""
+def test_settle_moves_single_words_only_not_whole_groups():
+    """Weit springen darf nur ein einzelnes Wort zwischen bestätigten Nachbarn; springt eine Wortgruppe, bleibt sie
+    (könnte eine Wiederholung im Song sein, die im Songtext fehlt)."""
     lp = _lp3({10: 0, 30: 1, 190: 2, 205: 3, 230: 4})
-    lp[146, 2], lp[146, 5] = -1.0, -5.0  # "I" auch an der bisherigen Stelle 5,84 deutlich
-    words = ["0.40-0.60:one", "1.20-1.50:two", "5.80-6.00:I", "8.10-8.40:need", "9.20-9.40:you¶"]
+    words = ["0.40-0.60:one", "1.20-1.50:two", "5.80-6.00:I", "6.00-6.20:need", "9.20-9.40:you\u00b6"]
     out, _ = forced.settle(words, lp, _Voc3())
-    assert abs(float(out[2].split("-")[0]) - 5.80) < 0.1  # nicht nach 7,6 s
+    assert out[2].startswith("5.80-") and out[3].startswith("6.00-")
 
 
 def test_settle_changes_nothing_when_text_does_not_fit():

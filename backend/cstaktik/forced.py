@@ -273,8 +273,9 @@ def refine_words(words: list[str], vocals16k: np.ndarray | None, sung: list[str]
 # eines anderen Worts landen.
 SETTLE_NEAR_S = 0.35   # so nah an der bisherigen Zeit: sicheres Wort übernimmt die gefundene Zeit
 SETTLE_AGREE = 0.6     # so viele sichere Wörter müssen die bisherige Zuordnung bestätigen, sonst bleibt alles
-SETTLE_MARGIN = 4.0    # weiter weg nur, wenn das Modell das Wort dort mindestens so viel deutlicher hört (log, ~55x)
-SETTLE_OLD_S = 0.2     # Fenster um die bisherige Zeit für diesen Vergleich
+SETTLE_FAR_S = 1.0     # weiter weg darf nur ein einzelnes Wort springen, keine Wortgruppe
+PROBABLE_LOGP = -8.0   # wahrscheinlich gefunden (gehaltene Töne haben keinen spitzen Ausschlag)
+SETTLE_PROBABLE_S = 1.0  # so weit darf ein nur wahrscheinliches Wort rücken
 SETTLED = 0            # zuletzt so viele Wörter um mindestens 0,1 s verschoben (für die Anzeige)
 HELD_GAP_S = 1.0       # ab so viel Abstand zum nächsten Wort: Ende des Worts aus der Lautstärke der Gesangsspur
 VOICE_DB = -15.0       # leiser als so viel unter dem lauten Gesang (95. Perzentil) gilt als Pause
@@ -296,20 +297,19 @@ def voice_db(vocals16k: np.ndarray | None) -> np.ndarray | None:
 
 def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray | None = None) -> tuple[list[str], int]:
     """Ganzen Text über den ganzen Clip in die Gesangsspur legen. Bestätigen die sicher gefundenen Wörter die bisherige
-    Zuordnung (mindestens 60 % höchstens 0,35 s daneben), gilt für sichere Wörter die gefundene Zeit; weiter als 0,35 s
-    nur, wenn das Modell das Wort dort mindestens 55fach deutlicher hört als an der bisherigen Stelle. Danach das Ende
-    jedes Worts vor einer Lücke über 1 s aus der Lautstärke (gehaltener Ton gegen Pause).
+    Zuordnung (mindestens 60 % höchstens 0,35 s daneben), gilt für sichere Wörter die gefundene Zeit; weiter als 1 s
+    nur für ein einzelnes Wort, dessen sichere Nachbarn nicht auch so weit springen. Wahrscheinliche Wörter (≥ −8) zwischen zwei
+    übernommenen bis 1 s. Danach das Ende jedes Worts vor einer Lücke über 1 s aus der Lautstärke (gehaltener Ton
+    gegen Pause).
     Rückgabe (Wörter, Zahl der um mindestens 0,1 s verschobenen)."""
     items = []
     for w in words:
         tm, txt = w.split(":", 1)
         a, e = (float(x) for x in tm.split("-"))
         items.append([a, e, txt])
-    toks, word_of, first_tok = [], [], {}
+    toks, word_of = [], []
     for i, it in enumerate(items):
         ids = vocab.encode(it[2].rstrip(EOL))
-        if ids:
-            first_tok[i] = ids[0]
         toks += ids
         word_of += [i] * len(ids)
     n = logp.shape[0]
@@ -321,18 +321,28 @@ def settle(words: list[str], logp: np.ndarray, vocab: Vocab, voice: np.ndarray |
     agree = sum(abs(first[i] * FRAME - items[i][0]) <= SETTLE_NEAR_S for i in sure)
     if len(sure) < 3 or agree < SETTLE_AGREE * len(sure):
         return words, 0
+    d_of = {i: first[i] * FRAME - items[i][0] for i in sure}
+    # bis SETTLE_FAR_S: übliche Korrektur (``refine`` verschiebt Zeilen bis 1,2 s). Weiter weg nur ein einzelnes Wort,
+    # dessen nächste sichere Nachbarn davor und danach nicht auch so weit springen: die Stelle stimmt, nur dieses Wort
+    # lag falsch ("I" im gehaltenen "all"; "I'm" im "-ight" von "tonight"). Springt eine ganze Wortgruppe, bleibt sie
+    # (könnte eine Wiederholung im Song sein, die im Songtext fehlt).
+    order = sorted(sure)
     new = {}
-    for i in sure:
-        t = first[i] * FRAME
-        if abs(t - items[i][0]) > SETTLE_NEAR_S:
-            col = logp[:, first_tok[i]]
-            here = float(col[max(first[i] - 1, 0):first[i] + 2].max())
-            lo = max(int(round((items[i][0] - SETTLE_OLD_S) / FRAME)), 0)
-            hi = min(int(round((items[i][0] + SETTLE_OLD_S) / FRAME)) + 1, n)
-            there = float(col[lo:hi].max()) if hi > lo else -1e9
-            if here < SURE_LOGP or here - there < SETTLE_MARGIN:
+    for k, i in enumerate(order):
+        if abs(d_of[i]) > SETTLE_FAR_S:
+            nb = [order[m] for m in (k - 1, k + 1) if 0 <= m < len(order)]
+            if any(abs(d_of[j]) > SETTLE_FAR_S for j in nb):
                 continue
-        new[i] = t
+        new[i] = first[i] * FRAME
+    # wahrscheinliche Wörter (Ausschlag schwächer, z. B. Anfang eines gehaltenen Tons): zwischen zwei übernommenen
+    # Nachbarn und höchstens SETTLE_PROBABLE_S von der bisherigen Zeit (Test-Render: "'cause"/"all" lagen 0,33 s
+    # daneben, weil die Zeile nach ihren späteren Wörtern verschoben worden war)
+    fixed0 = sorted(new)
+    for i in first:
+        if i in new or conf[i] < PROBABLE_LOGP or abs(first[i] * FRAME - items[i][0]) > SETTLE_PROBABLE_S:
+            continue
+        if any(p < i for p in fixed0) and any(q > i for q in fixed0):
+            new[i] = first[i] * FRAME
     old_a = [it[0] for it in items]
     moved = 0
     for i, t in new.items():
