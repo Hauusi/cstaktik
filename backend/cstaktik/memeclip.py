@@ -3527,20 +3527,6 @@ DROP_SAT = 0.3         # Sättigung im Text-Teil (Vorbilder: fast schwarz-weiß,
 DROP_FLASH_S = 0.07    # kurzer weißer Blitz am Drop
 
 
-def on_beat(t: float, beats: list[float]) -> float:
-    """Gewünschten Drop (Hook oder Nutzer-Feld) auf den nächsten Schlag ziehen. Die Hook ist der Anfang der
-    Deezer-Hörprobe (vom Anbieter gewählt, gefunden in 20-ms-Schritten), kein Schlag; die Planung zählt aber die Takte ab
-    dem Drop (Abschnittsende, Ende auf dem Taktstrich). Nutzer-Clip 2026-12-15: Video beginnt am ersten Schlag,
-    127,9 BPM, Länge 21,583 s = 46,01 Schläge (Ende auf dem Raster), Drop aber bei 7,667 s = 16,34 Schläge: Schnitt,
-    Blitz und Wiedereinsatz der Musik nach der Atempause 0,16 s nach dem Schlag, der Schlag selbst lag in der Pause.
-    Außerhalb des Rasters (mehr als ein halber Schlag daneben) bleibt die Zeit."""
-    if len(beats) < 2:
-        return t
-    b = min(beats, key=lambda x: abs(x - t))
-    step = (beats[-1] - beats[0]) / (len(beats) - 1)
-    return round(b, 4) if abs(b - t) <= 0.5 * step + 1e-6 else t
-
-
 def drop_cut(t: float, total: float, segs: list[dict]) -> float | None:
     """Gewünschter Drop (Sekunde im Video, Nutzer-Feld oder Hook): der Schnitt, der am nächsten liegt; ein Schnitt bis
     1,5 s danach wird einem früheren vorgezogen (Nutzer-Clip: Hook bei 8 s, der Schnitt davor lag bei 5,07 s, der
@@ -3662,7 +3648,10 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         drop_t = None  # Drop in der Musik (vor der Planung, für die Spannungskurve)
         if STORY_DROP and STORY:
             if drop_at is not None:
-                drop_t = on_beat(drop_at - music_ss, bt["beats"])
+                # nicht auf den Schlag ziehen: die Hook (Anfang der Hörprobe) lag im Nutzer-Clip genau an der
+                # Phrasengrenze; auf den Schlag gezogen schnitt die Atempause einen gehaltenen Ton mittendrin
+                # (Nutzer: "stoppt kurz die Musik", Clip 111652)
+                drop_t = drop_at - music_ss
             else:
                 try:
                     drop_t = story_drop(music, music_ss, story_length(kills, shot_times),

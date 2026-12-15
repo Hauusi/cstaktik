@@ -648,16 +648,6 @@ def test_fillers_include_short_forms():
     assert memeclip.emph_after_drop(ws, 7.667) == {}
 
 
-def test_drop_goes_on_the_nearest_beat():
-    """Nutzer-Clip 2026-12-15: Hook (Anfang der Hörprobe) bei 16,34 Schlägen; der Drop gehört auf einen Schlag."""
-    beat = 60 / 127.9
-    beats = [0.3333 + k * beat for k in range(60)]
-    assert abs(memeclip.on_beat(8.0, beats) - (0.3333 + 16 * beat)) < 1e-3  # 0,16 s früher statt 0,31 s später
-    assert abs(memeclip.on_beat(0.3333 + 17.6 * beat, beats) - (0.3333 + 18 * beat)) < 1e-3
-    assert memeclip.on_beat(40.0, beats) == 40.0  # außerhalb des Rasters: unverändert
-    assert memeclip.on_beat(5.0, []) == 5.0
-
-
 def test_plan_clean_dynamic_kill_on_strongest_accent():
     """Kill-Schuss landet auf dem stärksten Einsatz im möglichen Vorlauf, nicht auf dem nächsten Rasterschlag."""
     beats = [0.5 + 0.5 * k for k in range(60)]  # 120 BPM
