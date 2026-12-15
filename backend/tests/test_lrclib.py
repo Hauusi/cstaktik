@@ -469,3 +469,34 @@ def test_align_local_voiced_keeps_line_in_recognition_gap():
     assert not any("delta" in w for w in words)
     words, _ = lrclib.align_local(tw, 0.0, 0.0, 9.0, sung, lambda t, r: 2.5 <= t <= 4.5)
     assert any("delta" in w for w in words) and any("foxtrot" in w for w in words)
+
+
+def test_merge_sung_fills_only_unheard_places():
+    # erste Erkennung (mit Vorgabe) überhört die Stelle 1,2-2,6 s; die zweite hört dort zwei Wörter
+    first = ["0.00-1.00:alpha", "3.00-4.00:delta"]
+    second = ["0.05-0.95:alfa", "1.20-1.80:bravo", "1.90-2.60:charlie", "3.10-3.90:delt"]
+    out, n = lrclib.merge_sung(first, second)
+    assert n == 2
+    assert out == ["0.00-1.00:alpha", "1.20-1.80:bravo", "1.90-2.60:charlie", "3.00-4.00:delta"]
+
+
+def test_merge_sung_trims_stretched_word():
+    # ein Wort der ersten über 3,5 s, die zweite hört darin vier Wörter: es endet am ersten davon
+    first = ["1.00-4.50:ayy"]
+    second = ["1.40-2.00:one", "2.00-2.60:two", "2.60-3.40:three", "3.40-4.40:four"]
+    out, n = lrclib.merge_sung(first, second)
+    assert out[0] == "1.00-1.40:ayy" and n == 4
+    # zwei Wörter darin sind ein geteiltes Wort: bleibt, nichts kommt dazu
+    out, n = lrclib.merge_sung(["1.00-1.80:everybody"], ["1.00-1.30:every", "1.30-1.80:body"])
+    assert out == ["1.00-1.80:everybody"] and n == 0
+
+
+def test_merge_sung_ignores_garbage():
+    # ein Schwall der ersten (vier Wörter in 0,15 s) hält keine Stelle besetzt; Wörter der zweiten mit gleicher
+    # Startzeit kommen nicht dazu (nur das letzte der Gruppe behält seine Zeit)
+    first = ["0.40-0.40:xx", "0.45-0.45:yy", "0.50-0.50:zz", "0.55-0.60:vv", "5.00-5.40:echo"]
+    second = ["0.40-1.20:alpha", "2.00-2.00:qq", "2.00-2.30:ww"]
+    out, n = lrclib.merge_sung(first, second)
+    assert "0.40-1.20:alpha" in out and "2.00-2.00:qq" not in out and n == 2
+    assert lrclib.merge_sung(None, ["1.00-1.50:alpha"]) == (["1.00-1.50:alpha"], 1)
+    assert lrclib.merge_sung(["1.00-1.50:alpha"], None) == (["1.00-1.50:alpha"], 0)

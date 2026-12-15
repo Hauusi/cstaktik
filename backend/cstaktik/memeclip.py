@@ -2215,6 +2215,22 @@ def sung_words(music: str, ss: float, d: float, hint: str | None = None) -> list
         return None
 
 
+def sung_filled(music: str, ss: float, d: float, hint: str | None) -> list[str] | None:
+    """Erkennung mit Songtext-Vorgabe; Stellen, die sie überhört oder mit Müll füllt, ergänzt eine zweite Erkennung
+    ohne Vorgabe (lrclib.merge_sung). Testbank 30 Songs, Schiedsrichter Whisper large-v3: Abdeckung 0,832 -> 0,846,
+    Songs unter 0,75: 5 -> 2, grobe Sync-Fehler 33 -> 34 (die neuen: Zeit des Schiedsrichters daneben). Nur die
+    Vorgabe: Zeilen fehlten (Song 00); nur ohne Vorgabe: zwei Songs ohne Text, 51 Sync-Fehler. Kostet einen zweiten
+    Durchgang (7-13 s je Clip, Gesangsspur schon getrennt)."""
+    global SUNG_NOTE
+    from cstaktik import lrclib
+
+    first = sung_words(music, ss, d, hint)
+    note = SUNG_NOTE
+    out, n = lrclib.merge_sung(first, sung_words(music, ss, d, None))
+    SUNG_NOTE = note + (f" Zweite Erkennung ohne Vorgabe: {n} Wörter in Lücken ergänzt." if n else "")
+    return out
+
+
 def _norm(w: str) -> str:
     import re
 
@@ -3854,7 +3870,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
             hint = " ".join(w for _, _, w in tw)[:600]
             sung = None
             if off is None:  # Ausschnitt: Stelle über ein paar erkannte Wörter finden
-                sung = sung_words(music, music_ss, pl["seconds"], hint)
+                sung = sung_filled(music, music_ss, pl["seconds"], hint)
                 off, why = lrclib.locate(tw, sung, duration(music), hit["duration"], sung_at=music_ss)
             name = f"{hit['track']} – {hit['artist']}"
             if off is None:
@@ -3863,7 +3879,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 words = lrclib.clip_words(tw, off, music_ss, pl["seconds"])
                 if sung is None:  # ganzer Song: Gesang im Ausschnitt erkennen, um die Wortzeiten nachzuschärfen
                     near = [w for a, _, w in tw if music_ss + off - 2 <= a <= music_ss + off + pl["seconds"] + 2]
-                    sung = sung_words(music, music_ss, pl["seconds"], " ".join(near)[:600])
+                    sung = sung_filled(music, music_ss, pl["seconds"], " ".join(near)[:600])
                 # Stelle mit dem Gesang gegenprüfen, über den ganzen Songtext: die Datei kann eine andere Fassung sein
                 # (Nutzer-Clip 2026-12-15: Datei so lang wie der Song, Gesang 20 s später als bei LRCLIB; gezeigt
                 # wurde ein anderer Teil des Songs, die ersten 14 s blieben leer)

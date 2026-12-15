@@ -542,6 +542,47 @@ def _collapsed(rec: list[tuple]) -> set[int]:
     return bad
 
 
+STRETCH_N = 3       # so viele Wörter der zweiten Erkennung in einem Wort der ersten: dessen Ende ist geraten
+MERGE_OVERLAP_S = 0.1  # mehr Überschneidung mit einem Wort der ersten Erkennung: die Stelle ist schon gehört
+
+
+def merge_sung(first: list[str] | None, second: list[str] | None) -> tuple[list[str] | None, int]:
+    """Zwei Erkennungen "a-e:WORT" zusammenführen: ``first`` (mit Songtext-Vorgabe) bleibt, ``second`` (ohne
+    Vorgabe) füllt die Stellen, an denen ``first`` nichts hört. Die Vorgabe lässt die Erkennung Zeilen überhören
+    (Testbank Song 00: eine langsam gesungene Zeile, ohne Vorgabe gehört) oder Müll ausgeben (Song 18: vier gleiche
+    Wörter, das letzte über 3,6 s, ohne Vorgabe 13 echte Wörter darin). Ein Wort der ersten, in dem die zweite
+    STRETCH_N Wörter hört, endet am ersten davon (sein Anfang kann stimmen, Song 23: Ruf bei 2,68 s, danach 12 Wörter
+    im selben Wort; über alle Songs sonst höchstens 2 Wörter darin, ein geteiltes Wort). Müll-Wörter (gleiche Zeit,
+    Schwall) der ersten halten keine Stelle besetzt, die der zweiten kommen nicht dazu. Rückgabe (Wörter, ergänzt)."""
+    if not second:
+        return first, 0
+
+    def parse(ws):
+        out = []
+        for w in ws:
+            tm, txt = w.split(":", 1)
+            p = [float(x) for x in tm.split("-") if x]
+            out.append((p[0], p[-1], txt))
+        return out
+
+    first = list(first or [])
+    pf, ps = parse(first), parse(second)
+    bad_f, bad_s = _collapsed(pf), _collapsed(ps)
+    fill = [j for j in range(len(ps)) if j not in bad_s]
+    for k, (a, e, txt) in enumerate(pf):
+        inside = [ps[j][0] for j in fill if ps[j][0] >= a - 0.05 and ps[j][1] <= e + 0.05]
+        if len(inside) >= STRETCH_N:
+            e2 = min([x for x in inside if x > a + 0.05] or [e])
+            pf[k] = (a, e2, txt)
+            first[k] = f"{a:.2f}-{e2:.2f}:{txt}"
+    held = [(a, e) for k, (a, e, _) in enumerate(pf) if k not in bad_f]
+    add = [second[j] for j in fill
+           if not any(ha < ps[j][1] - MERGE_OVERLAP_S and ps[j][0] + MERGE_OVERLAP_S < max(he, ha + MERGE_OVERLAP_S)
+                      for ha, he in held)]
+    out = sorted(first + add, key=lambda w: float(w.split(":", 1)[0].split("-")[0]))
+    return out or None, len(add)
+
+
 def _anchors(win: list[tuple[float, float, str]], rec: list[tuple]) -> list[tuple[int, float, float, int]]:
     """Anker (LRCLIB-Wort i, Korrektur, Ende im Gesang, erkanntes Wort j) als beste Kette: Reihenfolge in beiden
     Listen steigend, Summe der Ähnlichkeiten (lange Wörter zählen mehr) minus CHAIN_LAMBDA je Sekunde Änderung der

@@ -1144,3 +1144,18 @@ def test_level_mix_gain_fallback_when_limiter_not_enough(tmp_path, monkeypatch):
     gains = [c[c.index("-af") + 1] for c in cmds if "-af" in c and c[c.index("-af") + 1].startswith("volume=")]
     assert gains == [f"volume={memeclip.TP_MAX - 0.1 - 0.3:.2f}dB"] and out.exists()
     assert not list(tmp_path.glob("*.gain.wav")) and not list(tmp_path.glob("*.probe.m4a"))
+
+
+def test_sung_filled_runs_second_pass_without_hint(monkeypatch):
+    calls = []
+
+    def fake(music, ss, d, hint=None):
+        calls.append(hint)
+        memeclip.SUNG_NOTE = "erkannt."
+        return ["0.00-1.00:alpha"] if hint else ["0.10-0.90:alfa", "1.50-2.20:bravo"]
+
+    monkeypatch.setattr(memeclip, "sung_words", fake)
+    out = memeclip.sung_filled("x.mp3", 0.0, 5.0, "alpha bravo")
+    assert calls == ["alpha bravo", None]
+    assert out == ["0.00-1.00:alpha", "1.50-2.20:bravo"]
+    assert "1 Wörter in Lücken ergänzt" in memeclip.SUNG_NOTE and memeclip.SUNG_NOTE.startswith("erkannt.")
