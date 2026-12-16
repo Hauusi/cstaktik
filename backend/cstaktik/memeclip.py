@@ -559,7 +559,6 @@ INTERP = "none"
 
 def interp_vf() -> str:
     return {"mci": MCI_VF, "blend": f"minterpolate=fps={OUT_FPS}:mi_mode=blend"}.get(INTERP, "null")
-MAX_WORDS = 40
 WALL_MAX_ASPECT = 7.0  # Vorderseite des 3D-Schilds (Breite/Höhe); ob die Wand groß genug ist, prüft wall_text (sonst flach)
 WALL_MIN_S = 0.28  # so lange muss ein Wort an der Wand stehen können (wie MIN_WORD_S: kürzer nicht lesbar)
 WALL_TEXT = True  # Songtext teils auf Wände legen (wall_text.py)
@@ -1888,6 +1887,33 @@ def filler(txt: str) -> bool:
     """Füllwort (nie betonen, nach dem ersten Kill weglassen)? Auch Kurzformen ("'bout", "it's", "ya")."""
     w = "".join(c for c in txt.lower().replace("\u2019", "'") if c.isalnum() or c == "'")
     return CLIPPED.get(w, w) in STOPWORDS
+
+
+def text_select(words: list[str], beats: list[float], first_kill: float | None, t_drop: float | None,
+                text_end: float) -> tuple[list[dict], set, set, dict, dict]:
+    """Welche Wörter gezeigt werden: Rückgabe (Wortliste, gezeigt, Wand-Kandidaten, ganze Zeilen, betonte Wörter).
+    Mit Drop: jedes Wort bis zum Drop, danach je Zeilenabschnitt das stärkste (Nutzer-Wahl "nur betonte Wörter"),
+    über das ganze Video. Früher endete die Liste nach 40 Wörtern (Grenze aus der Zeit, als jedes Wort ein eigener
+    ffmpeg-Eingang war; Nutzer-Clip 2026-12-16: Text endete bei 16,4 s von 33,9 s, gesungen wurde bis zum Ende).
+    Ohne Drop: wie eine Story (Vorbild), bis zum ersten Kill jedes Wort, danach nur die Schlüsselwörter."""
+    wl = word_list(words, beats)
+    line_words: dict = {}
+    emph_of: dict = {}
+    if t_drop:  # Aufbau: ganze Zeilen am Anfang, jedes Wort bis zum Drop, danach nur betonte Wörter
+        line_words, emph = text_plan(wl, first_kill, t_drop)
+        # jedes Wort wird gezeigt (Nutzer: nur "CANNIBAL" stand da, gesungen wurde die ganze Zeile); die
+        # betonten Wörter kommen, wenn eine Wand da ist, als Schild an die Wand, sonst normal
+        keep = {j for j, x in enumerate(wl) if x["a"] < t_drop - 0.15}
+        # nach dem Drop: je Zeile nur das stärkste Wort (Nutzer-Wahl "nur betonte Wörter"), Wand oder normal
+        after = emph_after_drop(wl, t_drop)
+        keep |= set(after)
+        emph = {**emph, **after}
+        picks = set(emph)
+        emph_of = emph
+    else:
+        keep = story_keep(wl, first_kill)
+        picks = wall_picks(wl) & keep
+    return wl, visible_keep(wl, keep, text_end), picks, line_words, emph_of
 
 
 def story_keep(ws: list[dict], first_kill: float | None) -> set[int]:
@@ -4017,28 +4043,10 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
             # während eines Kills gehört die Bildmitte dem Kill: dort kein Songtext
             busy = [(x["o0"], x["o0"] + x["out"]) for x in (marks + [y for y in pl["segments"] if y["kind"] == "hold"])]
             cuts = [x["o0"] for x in pl["segments"]]
-            wl = word_list(words, bt["beats"])[:MAX_WORDS]
             flat_items: list[dict] = []
-            # wie eine Story (Vorbild): bis zum ersten Kill jedes Wort, danach nur die Schlüsselwörter
             first_kill = min((mk["shot"] for mk in marks if mk.get("shot") is not None), default=None)
             text_end = total
-            line_words: dict = {}
-            emph_of: dict = {}
-            if t_drop:  # Aufbau: ganze Zeilen am Anfang, jedes Wort bis zum Drop, danach nur betonte Wörter
-                line_words, emph = text_plan(wl, first_kill, t_drop)
-                # jedes Wort wird gezeigt (Nutzer: nur "CANNIBAL" stand da, gesungen wurde die ganze Zeile); die
-                # betonten Wörter kommen, wenn eine Wand da ist, als Schild an die Wand, sonst normal
-                keep = {j for j, x in enumerate(wl) if x["a"] < t_drop - 0.15}
-                # nach dem Drop: je Zeile nur das stärkste Wort (Nutzer-Wahl "nur betonte Wörter"), Wand oder normal
-                after = emph_after_drop(wl, t_drop)
-                keep |= set(after)
-                emph = {**emph, **after}
-                picks = set(emph)
-                emph_of = emph
-            else:
-                keep = story_keep(wl, first_kill)
-                picks = wall_picks(wl) & keep
-            keep = visible_keep(wl, keep, text_end)
+            wl, keep, picks, line_words, emph_of = text_select(words, bt["beats"], first_kill, t_drop, text_end)
             kept = sorted(keep)
             next_kept = {j: (wl[kept[i + 1]]["a"] if i + 1 < len(kept) else text_end) for i, j in enumerate(kept)}
             for j, wd in enumerate(wl):

@@ -1159,3 +1159,17 @@ def test_sung_filled_runs_second_pass_without_hint(monkeypatch):
     assert calls == ["alpha bravo", None]
     assert out == ["0.00-1.00:alpha", "1.50-2.20:bravo"]
     assert "1 Wörter in Lücken ergänzt" in memeclip.SUNG_NOTE and memeclip.SUNG_NOTE.startswith("erkannt.")
+
+
+def test_text_select_shows_words_until_video_end():
+    # 33 s Gesang, drei Wörter je Sekunde, Zeilen zu sechs Wörtern (Nutzer-Clip 2026-12-16: Text endete nach
+    # 40 Wörtern bei 16,4 s, gesungen wurde bis zum Ende)
+    words = []
+    for k in range(99):
+        a = 0.2 + k / 3
+        words.append(f"{a:.2f}-{a + 0.3:.2f}:word{k}" + ("¶" if k % 6 == 5 else ""))
+    beats = [i * 0.42 for i in range(82)]
+    wl, keep, _, _, _ = memeclip.text_select(words, beats, 2.0, 7.8, 33.9)
+    shown = sorted(wl[j]["a"] for j in keep)
+    assert shown[-1] > 30.0
+    assert sum(1 for a in shown if a > 16.5) >= 6  # nach dem Drop je Zeilenabschnitt ein Wort, bis zum Ende
