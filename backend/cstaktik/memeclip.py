@@ -1102,6 +1102,35 @@ def section_end(drop_t: float, beat: float, n_moments: int, music_end: float) ->
     return round(drop_t + opts[i] * bar, 3)
 
 
+SHOT_CUT = True     # nach dem Drop: Schnitt auf den Kill-Schuss, Stücke in ganzen Schlägen (Vorbilder 2026-12-16)
+SHOT_LEAD = 0.04    # so kurz vor dem Kill-Schuss beginnt das Stück (Vorbilder: Median 0,04 / 0,035 s nach dem Schnitt)
+SHOT_MIN = 0.5      # kein Stück kürzer (Vorbilder: Median 0,585 / 0,73 s, je ein Schlag bei 119 / 82 BPM)
+SHOT_POST = 0.22    # nach dem Killfeed-Eintrag mind. so lange (wie RUN_POST_MIN: Kill und Killfeed gesehen)
+SHOT_BARS = 4       # Abschnittsende nach Vielfachen so vieler Takte ab dem Drop
+
+
+def shot_len(g: list[dict], beat: float) -> float:
+    """Länge eines Stücks mit Schnitt auf den Kill-Schuss: ganze Schläge, mind. SHOT_MIN, Kill und Killfeed drin."""
+    import math
+
+    need = SHOT_LEAD + max(k["t"] for k in g) - (g[0]["ks"] + KILL_PRE) + SHOT_POST
+    return max(1, math.ceil(max(SHOT_MIN, need) / beat - 1e-6)) * beat
+
+
+def montage_end(drop_t: float, beat: float, need: float, music_end: float) -> float | None:
+    """Abschnittsende mit Schnitt auf den Kill-Schuss: Vielfaches von SHOT_BARS Takten ab dem Drop, am nächsten an
+    der Zeit, die die Stücke brauchen (``need``; zu kurz: schwächste fallen weg, zu lang: Stücke um ganze Schläge
+    länger). Vorher streckte `section_end` die Stücke auf mind. PIECE_MIN 1 s (Nutzer-Clip 2026-12-16: Ø 1,26 s,
+    Vorbilder 0,59 / 0,73 s)."""
+    step = SHOT_BARS * 4 * beat
+    n_max = int((music_end - drop_t) / step + 1e-6)
+    if n_max < 1:
+        n = int((music_end - drop_t) / (4 * beat))
+        return round(drop_t + n * 4 * beat, 3) if n >= 1 else None
+    n = min(max(1, round(need / step)), n_max)
+    return round(drop_t + n * step, 3)
+
+
 def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | None = None,
                acc: list[tuple[float, float]] | None = None, runs: list[list[float]] | None = None,
                drop_t: float | None = None, section: bool = False, cams: dict | None = None,
@@ -1137,19 +1166,27 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
         x = DYN_LEAD[0] + max(k["t"] for k in g) - (g[0]["ks"] + KILL_PRE) + DYN_POST[0]
         return max(math.ceil(x / (beat / 2) - 1e-6) * beat / 2, PIECE_MIN)
 
+    mont = SHOT_CUT and bool(story)  # nach dem Drop Schnitt auf den Kill-Schuss
     if story:
         groups = [groups[i] for i in story["order"]]
         n_pre, final = story["n_pre"], story["final"]
         if section:
-            end_t = section_end(drop_t, beat, len(groups) - n_pre, music_end)
+            end_t = (montage_end(drop_t, beat, sum(shot_len(x, beat) for x in groups[n_pre:-1 if final else None])
+                                 + (_gest(groups[-1]) if final else 0.0), music_end) if mont
+                     else section_end(drop_t, beat, len(groups) - n_pre, music_end))
         if end_t is not None:
             # zu viele Momente für den Abschnitt: schwächste weglassen (nie Drop-Moment und Finale)
             post = list(range(n_pre, len(groups)))
             keep = set(post)
             room = (end_t - drop_t) * 0.95
+
+            def mlen(i):  # Platzbedarf: mit Schnitt auf den Schuss ganze Schläge, das Finale wie geschätzt
+                if mont:
+                    return _gest(groups[i]) if (final and i == len(groups) - 1) else shot_len(groups[i], beat)
+                return least(groups[i])
             cand = sorted([i for i in post if i != n_pre and not (final and i == len(groups) - 1)],
                           key=lambda i: (_gscore(groups[i]), -i))
-            while cand and sum(least(groups[i]) for i in keep) > room:
+            while cand and sum(mlen(i) for i in keep) > room:
                 keep.discard(cand.pop(0))
             story["dropped_section"] = len(post) - len(keep)
             groups = groups[:n_pre] + [groups[i] for i in post if i in keep]
@@ -1253,6 +1290,15 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
             n = max(1, int((dur - 0.05 - start) / beat))
         return start, n * beat
 
+    def place_shot(g, L):
+        """Stück ab knapp vor dem Kill-Schuss (Vorbilder: Schnitt auf den Schuss), ``L`` ganze Schläge lang; nicht
+        in schon gezeigtes Material zurück und nicht über das Clip-Ende."""
+        src, dur = g[0].get("src"), g[0].get("dur", 1e9)
+        start = max(g[0]["ks"] + KILL_PRE - SHOT_LEAD, prev_end.get(src, 0.0), 0.0)
+        if start + L > dur - 0.05:
+            L = max(1, int((dur - 0.05 - start) / beat + 1e-6)) * beat
+        return start, L
+
     # Melodie-Serien auch ab einem späteren Ton (mind. RUN_JOIN Töne übrig): liegt der Anfang noch im laufenden
     # Stück, steigt der Schnitt beim nächsten Ton ein (Nutzer: Kills nicht synchron zur Melodie)
     run_opts = [r[j:] for r in (runs or []) for j in range(len(r)) if len(r) - j >= RUN_JOIN]
@@ -1317,11 +1363,24 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
         is_drop = bool(story) and gi == n_pre
         cut_at, target = (drop_t if (story and gi == n_pre - 1) else None), None
         if end_t is not None and gi > n_pre and gi < len(groups) - 1 and \
-                end_t - o < sum(least(x) for x in groups[gi:]) - 1e-6:
+                end_t - o < sum((shot_len(x, beat) if mont and not (final and j == len(groups) - 1) else least(x))
+                                for j, x in enumerate(groups[gi:], gi)) - 1e-6:
             gi += 1  # Abschnitt reicht nicht mehr für alle: diesen (schwächeren) Moment weglassen, Finale bleibt
             story["dropped_section"] = story.get("dropped_section", 0) + 1
             continue
-        if end_t is not None and gi >= n_pre:  # Song-Abschnitt: verbleibende Zeit auf die verbleibenden Momente
+        shot = None  # Länge mit Schnitt auf den Kill-Schuss (nach dem Drop, nicht das Finale)
+        if mont and gi >= n_pre and not (final and gi == len(groups) - 1):
+            shot = shot_len(g, beat)
+            if end_t is not None:  # Abschnitt füllen: ganze Schläge dazu, nie so viel, dass der Rest nicht passt
+                rest = groups[gi + 1:]
+                fin = _gest(rest[-1]) if (final and rest) else 0.0
+                need_rest = sum(shot_len(x, beat) for x in (rest[:-1] if final and rest else rest)) + fin
+                free = end_t - o - need_rest
+                share = (free - fin) / (len(rest) - (1 if final and rest else 0) + 1) if free > fin else 0.0
+                shot = max(shot, min(math.floor(max(share, 0.0) / beat + 1e-6) * beat, shot + 2 * beat))
+                if o + shot + need_rest > end_t + 1e-6:
+                    shot = shot_len(g, beat)
+        if end_t is not None and gi >= n_pre and shot is None:  # Song-Abschnitt: verbleibende Zeit auf die Momente
             target = (end_t - o) / (len(groups) - gi)
             if gi == len(groups) - 1:
                 # letztes Stück endet auf einem Taktstrich: am Abschnittsende, sonst dem nächsten zum natürlichen
@@ -1352,7 +1411,7 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
         if ins_fit is not None:  # eingeschobenes Aufbau-Stück: so lang, dass das letzte vor dem Drop normal passt
             cap, target = ins_fit[0], max(ins_fit[1], least(g))
             ins_fit = None
-        start, L = place(g, o, cut_at, target, cap, drop_piece=is_drop)
+        start, L = place(g, o, cut_at, target, cap, drop_piece=is_drop) if shot is None else place_shot(g, shot)
         # Melodie-Serie kommt, während dieses Stück noch läuft (Nutzer-Clip: Drop-Stück lief über das "dü dü dü", die
         # Serie fiel weg): Stück vorher beenden, sobald sein Kill zu sehen war, damit die Serie ihre Töne bekommt
         if runs and cut_at is None and gi < len(groups) - 1 and (not story or gi >= n_pre) and \
@@ -1367,7 +1426,7 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
             if L > cap + 1e-6 and need_min <= cap:
                 cands = [t - o for t, _ in (acc or []) if need_min <= t - o <= cap]
                 L = max(cands) if cands else cap
-        if end_t is not None and final and gi == len(groups) - 2 and cut_at is None:
+        if end_t is not None and final and gi == len(groups) - 2 and cut_at is None and shot is None:
             # vorletztes Stück: Schnitt so wählen, dass das Finale ohne Strecken auf einem Taktstrich endet
             # (Testlauf: Ende lag sonst oft zwischen zwei Taktstrichen)
             src_g = g[0].get("src")
@@ -1887,6 +1946,19 @@ def filler(txt: str) -> bool:
     """Füllwort (nie betonen, nach dem ersten Kill weglassen)? Auch Kurzformen ("'bout", "it's", "ya")."""
     w = "".join(c for c in txt.lower().replace("\u2019", "'") if c.isalnum() or c == "'")
     return CLIPPED.get(w, w) in STOPWORDS
+
+
+TEXT_END_SHARE = 0.68  # Schluss ohne Text ab so viel der Videolänge (Vorbilder 2026-12-16: Text bis 64 % / 73 %)
+
+
+def text_stop(segments: list[dict], t_drop: float | None, total: float) -> float:
+    """Ende des Texts: am ersten Schnitt ab TEXT_END_SHARE der Videolänge, danach nur noch Kills (beide Vorbilder
+    2026-12-16: letzte 36 % / 27 % ohne Text, schnelle Schnitte auf die Schüsse; ebenso die drei Vorbilder vom
+    2026-11-19). Ohne Drop oder ohne passenden Schnitt: bis zum Ende."""
+    if not t_drop:
+        return total
+    cut = next((x["o0"] for x in segments if x["o0"] >= max(TEXT_END_SHARE * total, t_drop + 1.0) - 1e-6), None)
+    return cut if cut is not None and cut < total - 1.0 else total
 
 
 def text_select(words: list[str], beats: list[float], first_kill: float | None, t_drop: float | None,
@@ -4045,7 +4117,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
             cuts = [x["o0"] for x in pl["segments"]]
             flat_items: list[dict] = []
             first_kill = min((mk["shot"] for mk in marks if mk.get("shot") is not None), default=None)
-            text_end = total
+            text_end = text_stop(pl["segments"], t_drop, total)
             wl, keep, picks, line_words, emph_of = text_select(words, bt["beats"], first_kill, t_drop, text_end)
             kept = sorted(keep)
             next_kept = {j: (wl[kept[i + 1]]["a"] if i + 1 < len(kept) else text_end) for i, j in enumerate(kept)}
