@@ -295,3 +295,9 @@ def test_song_detected_from_music_file_when_field_empty(monkeypatch):
     assert calls["song"] == "Paparazzi Lady Gaga"  # eingetippter Song hat Vorrang
     for x in clips.jobs("Hausi"):
         c.post(f"/clips/{x['id']}/delete", headers=O)
+
+
+def test_clip_form_allows_several_clips_at_once():
+    page = _client().get("/clips").text
+    assert 'id="cv" type="file" name="video" accept="video/*" multiple' in page  # mehrere Clips in einem Dialog
+    assert 'id="cadd"' in page  # weitere Felder bleiben als Ausweg

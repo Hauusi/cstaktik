@@ -56,9 +56,10 @@
 <a class="back" href="/">‹ Zurück zum Coach</a>
 {% if not ffmpeg %}<div class="cj"><div class="st err">Auf dem Server fehlt das Programm ffmpeg. Als root installieren: <code>apt install -y ffmpeg</code></div></div>{% endif %}
 <form class="cf" method="post" action="/clips" enctype="multipart/form-data" data-block="upload">
-  <label for="cv">Deine Clips (bis 8, einzeln auswählen)</label>
-  <div id="cvs" style="display:grid;gap:8px"><input id="cv" type="file" name="video" accept="video/*" required></div>
-  <button type="button" id="cadd" style="height:40px;background:var(--surface-2);color:var(--text);border:1px solid var(--line);font-size:14px">+ Weiteren Clip hinzufügen</button>
+  <label for="cv">Deine Clips (bis 8, mehrere auf einmal wählbar)</label>
+  <div id="cvs" style="display:grid;gap:8px"><input id="cv" type="file" name="video" accept="video/*" multiple required></div>
+  <small id="cvl" hidden></small>
+  <button type="button" id="cadd" style="height:40px;background:var(--surface-2);color:var(--text);border:1px solid var(--line);font-size:14px">+ Weitere Clips hinzufügen</button>
   <small>Der Killfeed oben rechts muss im Bild sein: Daran erkennt das Tool deine Kills. Mehrere Clips ergeben ein längeres Video, in der Reihenfolge von oben nach unten. Je Clip höchstens 400 MB.</small>
   <details><summary>Mit Musik (Kills auf den Beat)</summary>
     <div class="grp" style="display:grid;gap:10px;margin-top:10px">
@@ -335,16 +336,36 @@
     }
     return pump().then(function () { return sent - before; });
   }
-  /* Je Clip ein eigenes Auswahlfeld: Die Mehrfach-Auswahl öffnet auf manchen Android-Handys einen anderen
-     Datei-Dialog, dessen Dateien der Browser nicht lesen kann ("network error"). */
+  /* Mehrfach-Auswahl in jedem Feld (Nutzer 2026-12-16: einzeln hochladen zu umständlich). Am 2026-11-16 meldete sie
+     auf dem Android-Handy des Nutzers "network error" beim Lesen, damals noch ohne das Lesen per Stream bei Größe 0.
+     Weitere Felder bleiben als Ausweg, falls ein Handy die Mehrfach-Auswahl nicht lesen kann. */
+  function picked() {
+    var vs = [];
+    f.querySelectorAll('input[name="video"]').forEach(function (inp) {
+      for (var i = 0; i < inp.files.length; i++) vs.push(inp.files[i]);
+    });
+    return vs;
+  }
+  function mb(x) {
+    var v = x.size / 1048576;
+    return x.size ? " (" + v.toFixed(v < 10 ? 1 : 0).replace(".", ",") + " MB)" : "";
+  }
+  function showPicked() {
+    var vs = picked(), el = document.getElementById("cvl");
+    el.hidden = !vs.length;
+    el.textContent = vs.length ? vs.length + (vs.length === 1 ? " Clip" : " Clips") + " gewählt: "
+      + vs.slice(0, 8).map(function (x) { return x.name + mb(x); }).join(", ")
+      + (vs.length > 8 ? ". Nur die ersten 8 werden verwendet." : "") : "";
+  }
+  f.addEventListener("change", function (ev) { if (ev.target.name === "video") showPicked(); });
   document.getElementById("cadd").addEventListener("click", function () {
     var box = document.getElementById("cvs"); if (box.children.length >= 8) return;
-    var inp = document.createElement("input"); inp.type = "file"; inp.name = "video"; inp.accept = "video/*"; box.appendChild(inp);
+    var inp = document.createElement("input"); inp.type = "file"; inp.name = "video"; inp.accept = "video/*";
+    inp.multiple = true; box.appendChild(inp);
   });
   f.addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var vs = [], m = f.music.files[0];
-    f.querySelectorAll('input[name="video"]').forEach(function (inp) { if (inp.files[0] && vs.length < 8) vs.push(inp.files[0]); });
+    var vs = picked().slice(0, 8), m = f.music.files[0];
     if (!vs.length) return;
     document.getElementById("cgo").disabled = true; document.getElementById("cup").hidden = false;
     var total = vs.reduce(function (a, x) { return a + x.size; }, 0) + (m ? m.size : 0);
