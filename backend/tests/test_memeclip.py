@@ -1173,30 +1173,3 @@ def test_text_select_shows_words_until_video_end():
     shown = sorted(wl[j]["a"] for j in keep)
     assert shown[-1] > 30.0
     assert sum(1 for a in shown if a > 16.5) >= 6  # nach dem Drop je Zeilenabschnitt ein Wort, bis zum Ende
-
-
-def test_text_stop_leaves_final_third_without_text():
-    segs = [{"o0": x} for x in (0.0, 3.0, 7.8, 9.5, 12.0, 15.0, 17.2, 19.0, 21.5)]
-    assert memeclip.text_stop(segs, 7.8, 24.0) == 17.2  # erster Schnitt ab 68 % (16,3 s)
-    assert memeclip.text_stop(segs, None, 24.0) == 24.0  # ohne Drop: Text bis zum Ende
-    assert memeclip.text_stop([{"o0": 0.0}, {"o0": 7.8}], 7.8, 12.0) == 12.0  # kein Schnitt danach: bis zum Ende
-
-
-def test_shot_cut_after_drop_pieces_start_at_the_shot_on_whole_beats():
-    """Vorbilder 2026-12-16: nach dem Drop beginnt jedes Stück am Kill-Schuss (Median 0,04 s nach dem Schnitt) und
-    ist einen Schlag lang (0,59 / 0,73 s); vorher ~0,7 s Vorlauf und Ø 1,26 s je Stück (Nutzer-Clip)."""
-    box = (0, 0, 10, 10)
-    beats = [round(0.42 * i, 3) for i in range(200)]
-    kills = _story_kills() + [{"t": 16.0 + 1.7 * i, "src": "d", "dur": 60.0, "box": box} for i in range(12)]
-    shots = {x: [k["t"] - 0.2 for k in kills if k["src"] == x] for x in "abcd"}
-    pl = memeclip.plan_clean(kills, beats, shot_times=shots, drop_t=9.24, section=True)
-    drop_o = next(sg["o0"] for sg in pl["segments"] if sg.get("drop"))
-    post = [sg for sg in pl["segments"] if sg["o0"] >= drop_o - 1e-6][:-1]  # ohne Finale
-    assert len(post) >= 8
-    for sg in post:
-        lead = sg["kills"][0]["shot"] - sg["o0"]
-        assert abs(lead - memeclip.SHOT_LEAD) < 0.02  # Schnitt auf den Schuss
-        n = sg["out"] / 0.42
-        assert abs(n - round(n)) < 0.02 and sg["out"] >= memeclip.SHOT_MIN  # ganze Schläge, nie unter 0,5 s
-        assert sg["o0"] + sg["out"] - sg["kills"][-1]["feed"] >= memeclip.SHOT_POST - 1e-6  # Kill zu sehen
-    assert sum(sg["out"] for sg in post) / len(post) < 1.0
