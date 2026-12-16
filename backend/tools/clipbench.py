@@ -188,6 +188,7 @@ def _dips(env: np.ndarray, t: float) -> bool:
 
 
 FR = 0.02  # Raster der Gesangs-Messung (s)
+VOCALISE = {"oh", "ooh", "ah", "aah", "uh", "mm", "mmm", "hmm", "eh", "woah", "whoa"}  # Laute ohne Text
 REF_TOL = 0.5  # Zeit-Unschärfe der zweiten Erkennung (wie beim Sync: erst darüber ein grober Fehler)
 
 
@@ -280,7 +281,9 @@ def measure(meta: dict, out: Path, v0: float, r: dict) -> dict:
             on |= (fr >= x["a"]) & (fr < x["end"])
         # Gesang ohne Worte vor dem ersten gehörten Wort zählt nicht (Songs 00, 26: Stimm-Effekte am Anfang, weder die
         # zweite Erkennung noch das CTC-Modell hören dort Wörter, LRCLIB hat dort keine Zeile)
-        lex0 = min((a for a, _, w in ref if w), default=0.3)
+        # Ein Laut wie "oh" ist ein Stimm-Effekt, kein Text (Song 26, Testbank-Lauf 6: Video kürzer, gleiche Musik; die
+        # zweite Erkennung hörte dann bei 0,6 s "oh", vorher dort nichts; Abdeckung 1,0 -> 0,6 bei gleichem Text)
+        lex0 = min((a for a, _, w in ref if w and w not in VOCALISE), default=0.3)
         pre = (fr >= max(0.3, lex0 - 0.1)) & (fr < drop - 0.2)
         # Abdeckung: Anteil der Gesangszeit im Text-Teil, in der ein großes Wort steht
         res["cov"] = round(float((act & on & pre).sum() / max((act & pre).sum(), 1)), 2) if (act & pre).sum() > 50 \

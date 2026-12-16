@@ -500,3 +500,20 @@ def test_merge_sung_ignores_garbage():
     assert "0.40-1.20:alpha" in out and "2.00-2.00:qq" not in out and n == 2
     assert lrclib.merge_sung(None, ["1.00-1.50:alpha"]) == (["1.00-1.50:alpha"], 1)
     assert lrclib.merge_sung(["1.00-1.50:alpha"], None) == (["1.00-1.50:alpha"], 0)
+
+
+def test_collapsed_takes_first_word_into_burst_at_window_start():
+    # Testbank-Lauf 6, Song 24: erstes Wort 0,00-0,84 s, dann sieben Wörter bei 0,84 s (Vorgabe ausgegeben)
+    rec = [(0.0, 0.84, "aaa")] + [(0.84, 0.84, f"w{k}") for k in range(7)] + [(0.92, 1.82, "bbb"), (1.82, 2.2, "ccc")]
+    bad = lrclib._collapsed(rec)
+    assert {0, 8} <= bad and 9 not in bad  # erstes und letztes Wort des Schwalls weg, echter Gesang ab 1,82 s bleibt
+    shifted = [(a + 50.0, e + 50.0, w) for a, e, w in rec]
+    assert 0 in lrclib._collapsed(shifted, at=50.0)
+    assert 0 not in lrclib._collapsed(shifted)  # mitten im Song: kein Ausschnittsbeginn
+    # nur ein verworfenes Wort danach (Songs 02, 08: das erste Wort war echt)
+    one = [(0.0, 0.54, "aaa"), (0.54, 0.54, "bbb"), (0.54, 0.82, "ccc"), (0.82, 1.5, "ddd")]
+    assert 0 not in lrclib._collapsed(one)
+    # Schwall schon ab 0,00 s, letztes Wort mit echter Länge (Songs 05, 23: echt)
+    burst = [(0.0, 0.0, "a1"), (0.0, 0.02, "a2"), (0.02, 0.02, "a3"), (0.02, 0.16, "a4"), (0.16, 0.16, "a5"),
+             (0.16, 0.22, "a6"), (0.22, 0.48, "real"), (0.48, 0.74, "next")]
+    assert {6, 7}.isdisjoint(lrclib._collapsed(burst))

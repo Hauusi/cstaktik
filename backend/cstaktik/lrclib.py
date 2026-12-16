@@ -149,7 +149,7 @@ def _rec_words(sung: list[str] | None, at: float = 0.0) -> list[tuple[float, flo
         parts = [float(x) for x in tm.split("-") if x]
         if parts:
             rec.append((parts[0] + at, parts[-1] + at, _norm(txt), txt.strip("-").rstrip(EOL)))
-    bad = _collapsed(rec)
+    bad = _collapsed(rec, at)
     return [r for j, r in enumerate(rec) if j not in bad]
 
 
@@ -519,10 +519,12 @@ LINE_LAMBDA = 0.25   # dasselbe zwischen zwei Zeilen: LRCLIB setzt jede Zeile vo
 COLLAPSE_S = 0.03    # erkannte Wörter mit (fast) gleicher Startzeit: Zeitstempel der Erkennung kaputt, nicht verwenden
 BURST_N, BURST_S = 4, 0.24  # so viele erkannte Wörter in so kurzer Zeit: unmöglich schnell, Zeitstempel kaputt
 BURST_KEEP_S = 0.15  # letztes Wort eines Schwalls mit mindestens dieser Länge behält seine Zeit
+LEAK_START_S = 0.02  # erstes erkanntes Wort so nah am Ausschnittsbeginn, gedehnt bis an einen Schwall: Teil davon
+LEAK_GAP_S = 0.1     # Wort, das höchstens so kurz nach diesem Schwall beginnt: dessen letztes, ebenfalls ausgegeben
 REPLACE_MIN = 4      # so viele erkannte Wörter am Stück ohne passende LRCLIB-Wörter: dort steht anderer Text im Song
 
 
-def _collapsed(rec: list[tuple]) -> set[int]:
+def _collapsed(rec: list[tuple], at: float = 0.0) -> set[int]:
     """Erkannte Wörter, deren Startzeit mit dem nächsten zusammenfällt (Nutzer-Daten "Cannibal": vier Wörter bei
     15,78 s, "better"/"run" bei 0,80 s). Deren Zeiten sind geraten; nur das letzte Wort der Gruppe zählt."""
     bad = set()
@@ -539,6 +541,22 @@ def _collapsed(rec: list[tuple]) -> set[int]:
             bad.update(range(j, j + BURST_N - 1))
             if rec[j + BURST_N - 1][1] - rec[j + BURST_N - 1][0] < BURST_KEEP_S:
                 bad.add(j + BURST_N - 1)
+    # Vorgabe am Ausschnittsbeginn ausgegeben (Zeile vor dem Video): erstes Wort ab 0,00 s gedehnt bis an eine
+    # verworfene Gruppe aus mindestens zwei Wörtern, deren letztes Wort direkt danach gedehnt bis zum echten Gesang.
+    # Beide gehören zum Schwall (Testbank-Lauf 6, Song 24: kürzeres Video, Wörter 0,00-0,84 s, sieben bei 0,84 s,
+    # 0,92-1,82 s; als Anker zogen das erste und das letzte die Zeile vor dem Video ins Bild, Text-Treffer 0,87; nur
+    # das erste verworfen: 0,86). 30 Songs mit Schiedsrichter large-v3: in allen 5 so gebauten Fällen (Songs 10, 18,
+    # 21, 24, 25) hört er weder das erste noch das letzte Wort dort. Bei nur einem verworfenen Wort danach war das erste
+    # Wort zweimal echt (Songs 02, 08), darum nicht dort. Das erste Wort muss gedehnt sein: beginnt schon der Schwall
+    # bei 0,00 s, ist sein letztes Wort mit echter Länge meist echt (Songs 05, 23: hört auch der Schiedsrichter)
+    if (len(rec) > 2 and rec[0][0] - at <= LEAK_START_S and rec[0][1] - rec[0][0] >= BURST_KEEP_S
+            and {1, 2} <= bad and abs(rec[0][1] - rec[1][0]) < COLLAPSE_S):
+        bad.add(0)
+        g = 2
+        while g + 1 < len(rec) and g + 1 in bad:
+            g += 1
+        if g + 1 < len(rec) and rec[g + 1][0] - rec[g][1] <= LEAK_GAP_S:
+            bad.add(g + 1)
     return bad
 
 
