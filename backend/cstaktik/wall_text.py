@@ -209,15 +209,35 @@ def track(prev: np.ndarray, cur: np.ndarray, pts: np.ndarray, st: dict | None = 
     Vorbild, nur ganze Pixel auf 1/4 Auflösung) wurde jede Bewegung je Bild auf ganze Pixel gerundet: gemessen an
     bekannten Verschiebungen 30 und 60 px/s -> 0 px (Wort stand still, Nutzer: "bewegt sich nicht mit der Kamera"),
     180 px/s -> +33 %, 300 px/s -> -20 %, Zulaufen auf die Wand (Vergrößerung 1,27) -> 1,00. Jetzt jeweils auf
-    1-5 px genau. Passt der Anfangsblock nicht mehr, fällt der Punkt weg. Gemessen und verworfen: ihn dann von Bild
-    zu Bild weiterzuverfolgen und den Block neu zu setzen (holte vorbeilaufende Gegner und die Waffe als Punkte
-    zurück, das Wort fror früher ein)."""
+    1-5 px genau. Passt der Anfangsblock nicht mehr, fällt der Punkt weg (Rückgabe: vermutete Stelle, gültig=False).
+    Gemessen und verworfen: ihn dann von Bild zu Bild weiterzuverfolgen und den Block neu zu setzen (holte
+    vorbeilaufende Gegner und die Waffe als Punkte zurück, das Wort fror früher ein).
+
+    Reichweite: Die Blocksuche reicht um den groben Startpunkt (halbe Auflösung) etwa 80 px je Bild bei 1080. Findet
+    sie weniger als 80 % der Punkte, werden die stärksten Verschiebungen der Gesamtbewegung (Phasenkorrelation) als
+    Startpunkt probiert; es gilt der mit den meisten gefundenen Punkten. Gemessen an Hin- und Her-Schwenks mit
+    bekannter Verschiebung: vorher ab 120 px je Bild verloren (Fehler 34-424 px), jetzt bis 200 px je Bild exakt."""
     if st is None:
         st = track_start(prev, pts)
-    h, w = cur.shape
-    new = pts.astype(np.float64).copy()
-    ok = np.ones(len(pts), bool)
     base = _coarse_shift(prev, cur, pts)
+    new, ok = _match_all(st, cur, pts, base)
+    if ok.mean() < 0.8:  # schneller Schwenk über die Reichweite der Suche hinaus: Gesamtbewegung als Startpunkt
+        tried = [base]
+        for cand in _global_shifts(prev, cur, pts):
+            if min(np.abs(cand - t).max() for t in tried) <= 2:
+                continue
+            tried.append(cand)
+            n2, ok2 = _match_all(st, cur, pts, cand)
+            if ok2.sum() > ok.sum():
+                new, ok = n2, ok2
+    return new, ok
+
+
+def _match_all(st: dict, cur: np.ndarray, pts: np.ndarray, base: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Jeden Punkt um ``pts + base`` suchen. Nicht gefundene Punkte: an der vermuteten Stelle (pts + base)."""
+    h, w = cur.shape
+    new = (pts + base).astype(np.float64)
+    ok = np.ones(len(pts), bool)
     for k, (x, y) in enumerate(pts):
         cx, cy = int(round(x + base[0])), int(round(y + base[1]))
         d = _ssd(st["tpl"][k], cur, cx, cy, SEARCH) if st["tpl"][k].std() >= 2 else None
@@ -233,6 +253,28 @@ def track(prev: np.ndarray, cur: np.ndarray, pts: np.ndarray, st: dict | None = 
         if not (PATCH <= new[k][0] < w - PATCH and PATCH <= new[k][1] < h - PATCH):
             ok[k] = False
     return new.astype(np.float32), ok
+
+
+def _global_shifts(prev: np.ndarray, cur: np.ndarray, pts: np.ndarray, k: int = 3) -> list[np.ndarray]:
+    """Die k stärksten Verschiebungen des Bereichs um die Punkte von ``prev`` nach ``cur`` (Phasenkorrelation:
+    findet auch große Sprünge, mehrere Spitzen, weil Waffe und Einblendungen mit 0 dagegenhalten)."""
+    h, w = cur.shape
+    m = 32
+    x0, y0 = int(max(pts[:, 0].min() - m, 0)), int(max(pts[:, 1].min() - m, 0))
+    x1, y1 = int(min(pts[:, 0].max() + m, w)), int(min(pts[:, 1].max() + m, h))
+    if x1 - x0 < 64 or y1 - y0 < 64:
+        return []
+    a, b = prev[y0:y1, x0:x1], cur[y0:y1, x0:x1]
+    win = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1]))
+    r = np.fft.fft2((b - b.mean()) * win) * np.conj(np.fft.fft2((a - a.mean()) * win))
+    c = np.fft.ifft2(r / (np.abs(r) + 1e-9)).real
+    out = []
+    for _ in range(k):
+        y, x = np.unravel_index(int(np.argmax(c)), c.shape)
+        out.append(np.array([x - c.shape[1] if x > c.shape[1] // 2 else x,
+                             y - c.shape[0] if y > c.shape[0] // 2 else y], np.float64))
+        c[max(y - 3, 0):y + 4, max(x - 3, 0):x + 4] = -np.inf
+    return out
 
 
 MAX_PERSP = 1.3  # eine Seite des Worts höchstens so viel höher als die andere, sonst wirken Buchstaben verzerrt
@@ -399,8 +441,7 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                 elif st["mode"] == "wall" and prev is not None:
                     # nur die in diesem Bild gefundenen Punkte zählen; ausgefallene bleiben im Spiel (fester Block aus
                     # dem Anfangsbild, z. B. nach einem Blitz wieder auffindbar)
-                    new_pts, st["ok"] = track(prev, g, st["pts"], st["trk"])
-                    st["pts"] = np.where(st["ok"][:, None], new_pts, st["pts"]).astype(np.float32)
+                    st["pts"], st["ok"] = track(prev, g, st["pts"], st["trk"])
                 if frame is None:
                     frame = Image.fromarray(arr).convert("RGBA")
                 k = min(1.0, (t - w["a"]) / 0.08)  # kurzes Einblenden
@@ -429,7 +470,7 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                         if 0.5 < _area(cand) / max(_area(st["quad0"]), 1e-6) < 2.0:
                             q_h, moved = cand, apply_h(hm, st["pts0"])
                 if q_h is not None:
-                    st["q"] = q = q_h if "q" not in st else st["q"] * 0.35 + q_h * 0.65
+                    st["q"] = q = q_h
                     st["fade"], st["miss"] = 1.0, 0
                 elif sim is None or sim[2] > 3.0:
                     # Kein Halt in diesem Bild (Blitz, Zoom-Stoß beim Kill): Wort bleibt kurz stehen, die Verfolgung
@@ -444,7 +485,9 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                 else:
                     sc, tr, _err = sim
                     q_new = st["quad0"] * sc + tr
-                    st["q"] = q = q_new if "q" not in st else st["q"] * 0.35 + q_new * 0.65  # glätten gegen Zittern
+                    # ohne Glättung: die Verfolgung zittert nur um ~0,1 px, eine Glättung aus dem Vorbild ließ das Wort bei
+                    # schnellen Schwenks eine halbe Bildbewegung hinterherlaufen (Nutzer-Clip 183020: bis 82 px)
+                    st["q"] = q = q_new
                     st["fade"], st["miss"] = 1.0, 0
                     moved = st["pts0"] * sc + tr
                 if moved is not None and not st["ok"].all():  # ausgefallene Punkte dort suchen, wo die Wand jetzt ist

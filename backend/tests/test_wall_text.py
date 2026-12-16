@@ -60,6 +60,18 @@ def test_track_follows_slow_pan_below_one_pixel_per_frame():
     assert np.allclose(np.median(cur[ok] - pts[ok], axis=0), (9.0, 3.0), atol=0.5)
 
 
+def test_track_follows_fast_pan_beyond_search_range():
+    """Schneller Schwenk: 40 Pixel in einem Bild (1/4 Auflösung, = 160 px bei 1080). Weiter als die Blocksuche reicht;
+    die Gesamtbewegung (Phasenkorrelation) gibt den Startpunkt. Nutzer-Clip 2026-12-16 (183020): Drehung mit
+    120-250 px je Bild, die Wand ging verloren und das Wort blieb am Bildschirm stehen."""
+    a = _texture(9)
+    pts = wt.corners(a, (40, 40, 230, 230), n=30)
+    b = _shifted(a, 40.0, -6.0)
+    new, ok = wt.track(a, b, pts, wt.track_start(a, pts))
+    assert ok.mean() > 0.8
+    assert np.allclose(np.median(new[ok] - pts[ok], axis=0), (40.0, -6.0), atol=0.5)
+
+
 def test_on_plane_drops_points_off_the_wall():
     """Punkte vor der Wand (Waffe, Boden vorne) oder dahinter (Durchgang) bewegen sich beim Laufen anders als die
     Wand und fallen raus; Punkte auf der Wand bleiben, auch wenn deren Disparität zur Seite hin abfällt."""
@@ -232,3 +244,46 @@ def test_apply_word_moves_with_slow_pan(tmp_path, monkeypatch):
         m = (f[..., 0] > 200) & (f[..., 1] < 90) & (f[..., 2] > 200)
         xs.append(np.nonzero(m)[1].mean())
     assert abs((xs[1] - xs[0]) - (n - 1 - 3)) < 4
+
+
+def test_apply_word_has_no_lag_in_fast_pan(tmp_path, monkeypatch):
+    """Ende zu Ende: Bild steht, schwenkt dann 6 Bilder lang 10 px je Bild, steht wieder. Das Wort muss in jedem Bild
+    dort sein, wo die Wand ist. Vorher wurde die Lage mit 35 % aus dem Vorbild geglättet: das Wort hing bei schnellen
+    Schwenks rund eine halbe Bildbewegung hinterher (Nutzer-Clip 183020: bis 82 px bei 1080, sichtbar als
+    Mitwandern mit der Kamera)."""
+    import subprocess
+
+    from PIL import Image
+
+    size, pad = 360, 80
+    shifts = [0] * 8 + [10 * k for k in range(1, 7)] + [60] * 6
+    n = len(shifts)
+    rng = np.random.default_rng(9)
+    ky, kx = np.meshgrid(np.fft.fftfreq(size), np.fft.fftfreq(size + pad), indexing="ij")
+    big = np.fft.ifft2(np.fft.fft2(rng.normal(0, 1, (size, size + pad))) * np.exp(-(kx ** 2 + ky ** 2) / (2 * 0.04 ** 2))).real
+    big = np.clip((big - big.mean()) / big.std() * 40 + 120, 0, 255).astype(np.uint8)
+    frames = [np.repeat(big[:, s:s + size, None], 3, axis=2) for s in shifts]  # Inhalt läuft nach links
+    src, out = tmp_path / "in.mp4", tmp_path / "out.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size}x{size}", "-r", "30",
+                    "-i", "-", "-f", "lavfi", "-t", str(n / 30), "-i", "anullsrc=r=48000:cl=mono", "-shortest",
+                    "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv444p", "-c:a", "aac", str(src)],
+                   input=b"".join(f.tobytes() for f in frames), check=True)
+    png = tmp_path / "w.png"
+    Image.new("RGBA", (120, 40), (255, 0, 255, 255)).save(png)
+
+    def fake_place(g, rgb, aspect, full=None):
+        quad = np.array([[45, 40], [75, 40], [75, 50], [45, 50]], np.float32)
+        return {"quad": quad, "pts": wt.corners(g, (20, 16, 86, 74), n=40), "side": "wall"}
+
+    monkeypatch.setattr(wt, "place_on_wall", fake_place)
+    wt.apply(str(src), str(out), [{"a": 0.0, "b": 5.0, "png": str(png)}], box_y=0, box=size, fps=30, flat_y=300,
+             enc=["-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv444p"], size=(size, size))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    vid = np.frombuffer(raw, np.uint8).reshape(-1, size, size, 3).astype(int)
+    xs = []
+    for f in vid[:n]:
+        m = (f[..., 0] > 200) & (f[..., 1] < 90) & (f[..., 2] > 200)
+        xs.append(np.nonzero(m)[1].mean())
+    err = [abs((xs[i] - xs[5]) + (shifts[i] - shifts[5])) for i in range(6, n)]
+    assert max(err) < 2.0, [round(e, 1) for e in err]
