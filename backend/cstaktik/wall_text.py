@@ -6,10 +6,11 @@ Ablauf je Wort (im fertigen Hochformat-Video, nur im Spielbild-Quadrat):
    viele markante Punkte und waagrecht laufende Kanten gibt (Fugen, Fenster, Dachkanten).
 2. Winkel: Richtung der Kanten in der oberen und unteren Hälfte des Bereichs. Laufen sie zusammen, ergibt das die
    Perspektive der Wand; das Wort wird als Viereck mit genau diesen Kanten gelegt.
-3. Verfolgen: markante Punkte Bild für Bild suchen (Blockvergleich, grob nach fein), daraus eine Perspektiv-
-   Abbildung (Homographie, RANSAC). Das Wort-Viereck wird damit mitbewegt.
-4. Verliert das Tool die Wand (zu schnelle Bewegung, zu wenige Punkte, unplausible Verzerrung), wird das Wort
-   ausgeblendet; findet es zu Beginn keine Wand, steht das Wort flach im unteren Drittel wie sonst.
+3. Verfolgen: markante Punkte in der Ebene der Wand (Tiefenkarte; nicht im Killfeed-Band oben) Bild für Bild
+   suchen, jeweils mit ihrem Block aus dem Anfangsbild und genauer als ein Pixel (grob nach fein), daraus
+   Verschiebung + Größe oder eine Perspektiv-Abbildung (Homographie, RANSAC). Das Wort-Viereck wird damit mitbewegt.
+4. Verliert das Tool die Wand (zu schnelle Bewegung, zu wenige Punkte, unplausible Verzerrung), bleibt das Wort an
+   seiner letzten Stelle stehen; findet es zu Beginn keine Wand, steht das Wort flach im unteren Drittel wie sonst.
 
 Grenzen: Schnelle Flicks und Schnitte brechen die Verfolgung ab. Nur für Wörter ohne Schnitt und ohne Kill im
 Zeitfenster.
@@ -142,56 +143,96 @@ def ransac_h(src: np.ndarray, dst: np.ndarray, iters: int = 120, tol: float = 1.
     return h, float(best_in.mean())
 
 
-def track(prev: np.ndarray, cur: np.ndarray, pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Punkte von ``prev`` nach ``cur`` verfolgen (Blockvergleich mit Vorschätzung über die halbe Auflösung).
-    Rückgabe (neue Punkte, gültig)."""
-    h, w = prev.shape
-    new = pts.copy()
-    ok = np.ones(len(pts), bool)
-    # grob: gemeinsame Verschiebung auf halber Auflösung (fängt schnellere Schwenks)
+MATCH_MAX = 400.0  # mittlere quadratische Abweichung eines Blocks, ab der er als nicht gefunden gilt
+HOLD_S = 0.2  # so lange darf die Verfolgung ohne Halt sein (Blitz, Zoom-Stoß beim Kill), bevor die Wand als verloren gilt
+
+
+def _ssd(tpl: np.ndarray, cur: np.ndarray, cx: int, cy: int, R: int) -> np.ndarray | None:
+    """Abweichung (mittleres Quadrat) des Blocks ``tpl`` an allen Stellen im Umkreis R um (cx, cy) in ``cur``:
+    Feld (2R+1) x (2R+1), Mitte = keine Verschiebung. None, wenn der Suchbereich über den Rand reicht."""
+    r = tpl.shape[0] // 2
+    h, w = cur.shape
+    if not (R + r <= cx < w - R - r and R + r <= cy < h - R - r):
+        return None
+    reg = cur[cy - R - r:cy + R + r + 1, cx - R - r:cx + R + r + 1]
+    return ((np.lib.stride_tricks.sliding_window_view(reg, tpl.shape) - tpl) ** 2).mean(axis=(2, 3))
+
+
+def _subpixel(d: np.ndarray, i: int, j: int) -> tuple[float, float]:
+    """Lage des Minimums zwischen den Pixeln (Parabel je Achse durch Minimum und Nachbarn), je -0,5..0,5."""
+    def p(a, b, c):
+        den = a - 2 * b + c
+        return 0.0 if den <= 1e-9 else float(np.clip(0.5 * (a - c) / den, -0.5, 0.5))
+
+    n = d.shape[0]
+    return (p(d[i, j - 1], d[i, j], d[i, j + 1]) if 0 < j < n - 1 else 0.0,
+            p(d[i - 1, j], d[i, j], d[i + 1, j]) if 0 < i < n - 1 else 0.0)
+
+
+def _coarse_shift(prev: np.ndarray, cur: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """Gemeinsame Verschiebung auf halber Auflösung (fängt schnellere Schwenks), Mittelpunkt für die feine Suche."""
     p2, c2 = prev[::2, ::2], cur[::2, ::2]
     shifts = []
     for x, y in pts[:20] / 2:
-        s = _match(p2, c2, int(round(x)), int(round(y)), 2, 8)
-        if s is not None:
-            shifts.append(s)
-    base = np.median(np.array(shifts), axis=0) * 2 if shifts else np.zeros(2)
-    for i, (x, y) in enumerate(pts):
         xi, yi = int(round(x)), int(round(y))
-        s = _match(prev, cur, xi, yi, PATCH, SEARCH, base)
-        if s is None:
-            ok[i] = False
+        if not (2 <= xi < p2.shape[1] - 2 and 2 <= yi < p2.shape[0] - 2):
             continue
-        new[i] = (x + s[0], y + s[1])
-        if not (PATCH <= new[i][0] < w - PATCH and PATCH <= new[i][1] < h - PATCH):
-            ok[i] = False
-    return new, ok
+        tpl = p2[yi - 2:yi + 3, xi - 2:xi + 3]
+        if tpl.std() < 2:
+            continue
+        d = _ssd(tpl, c2, xi, yi, 8)
+        if d is None or d.min() > MATCH_MAX:
+            continue
+        i, j = np.unravel_index(int(np.argmin(d)), d.shape)
+        shifts.append((j - 8, i - 8))
+    return np.median(np.array(shifts), axis=0) * 2 if shifts else np.zeros(2)
 
 
-def _match(prev, cur, x, y, r, R, base=(0.0, 0.0)):
-    h, w = prev.shape
-    if not (r <= x < w - r and r <= y < h - r):
-        return None
-    tpl = prev[y - r:y + r + 1, x - r:x + r + 1]
-    if tpl.std() < 2:
-        return None  # keine Struktur: nicht verfolgbar
-    bx, by = int(round(base[0])), int(round(base[1]))
-    best, bs = None, None
-    for dy in range(by - R, by + R + 1):
-        yy = y + dy
-        if not (r <= yy < h - r):
+def track_start(g: np.ndarray, pts: np.ndarray) -> dict:
+    """Blöcke der Punkte im Bild, in dem das Wort an die Wand kommt (Bezug für die ganze Verfolgung)."""
+    tpl = np.zeros((len(pts), 2 * PATCH + 1, 2 * PATCH + 1), np.float32)
+    off = np.zeros((len(pts), 2), np.float32)
+    h, w = g.shape
+    for k, (x, y) in enumerate(pts):
+        xi, yi = int(round(x)), int(round(y))
+        if PATCH <= xi < w - PATCH and PATCH <= yi < h - PATCH:
+            tpl[k] = g[yi - PATCH:yi + PATCH + 1, xi - PATCH:xi + PATCH + 1]
+            off[k] = (x - xi, y - yi)
+    return {"tpl": tpl, "off": off}
+
+
+def track(prev: np.ndarray, cur: np.ndarray, pts: np.ndarray, st: dict | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Punkte von ``prev`` nach ``cur`` verfolgen, genauer als ein Pixel. Rückgabe (neue Punkte, gültig).
+
+    Jeder Punkt wird mit seinem Block aus dem Anfangsbild gesucht (``st`` aus track_start; ohne ``st``: Blöcke aus
+    ``prev``), nicht mit dem Block aus dem Vorbild: so summieren sich keine Rundungsfehler. Vorher (Block aus dem
+    Vorbild, nur ganze Pixel auf 1/4 Auflösung) wurde jede Bewegung je Bild auf ganze Pixel gerundet: gemessen an
+    bekannten Verschiebungen 30 und 60 px/s -> 0 px (Wort stand still, Nutzer: "bewegt sich nicht mit der Kamera"),
+    180 px/s -> +33 %, 300 px/s -> -20 %, Zulaufen auf die Wand (Vergrößerung 1,27) -> 1,00. Jetzt jeweils auf
+    1-5 px genau. Passt der Anfangsblock nicht mehr, fällt der Punkt weg. Gemessen und verworfen: ihn dann von Bild
+    zu Bild weiterzuverfolgen und den Block neu zu setzen (holte vorbeilaufende Gegner und die Waffe als Punkte
+    zurück, das Wort fror früher ein)."""
+    if st is None:
+        st = track_start(prev, pts)
+    h, w = cur.shape
+    new = pts.astype(np.float64).copy()
+    ok = np.ones(len(pts), bool)
+    base = _coarse_shift(prev, cur, pts)
+    for k, (x, y) in enumerate(pts):
+        cx, cy = int(round(x + base[0])), int(round(y + base[1]))
+        d = _ssd(st["tpl"][k], cur, cx, cy, SEARCH) if st["tpl"][k].std() >= 2 else None
+        if d is None:
+            ok[k] = False
             continue
-        rows = cur[yy - r:yy + r + 1]
-        for dx in range(bx - R, bx + R + 1):
-            xx = x + dx
-            if not (r <= xx < w - r):
-                continue
-            d = float(((rows[:, xx - r:xx + r + 1] - tpl) ** 2).mean())
-            if best is None or d < best:
-                best, bs = d, (dx, dy)
-    if best is None or best > 400:  # zu unähnlich: Punkt verloren
-        return None
-    return bs
+        i, j = np.unravel_index(int(np.argmin(d)), d.shape)
+        if d[i, j] > MATCH_MAX:  # verdeckt, zu stark verändert: Punkt fällt weg
+            ok[k] = False
+            continue
+        sx, sy = _subpixel(d, i, j)
+        new[k] = (cx + j - SEARCH + sx + st["off"][k][0], cy + i - SEARCH + sy + st["off"][k][1])
+        if not (PATCH <= new[k][0] < w - PATCH and PATCH <= new[k][1] < h - PATCH):
+            ok[k] = False
+    return new.astype(np.float32), ok
 
 
 MAX_PERSP = 1.3  # eine Seite des Worts höchstens so viel höher als die andere, sonst wirken Buchstaben verzerrt
@@ -350,13 +391,16 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                     im = imgs[i]
                     pl = place_on_wall(g, game[::SCALE, ::SCALE], word_aspect(im), full=game)
                     st = active[i] = ({"mode": "wall", "quad0": pl["quad"], "pts0": pl["pts"], "pts": pl["pts"].copy(),
-                                       "ok": np.ones(len(pl["pts"]), bool)} if pl else {"mode": "flat"})
+                                       "ok": np.ones(len(pl["pts"]), bool), "trk": track_start(g, pl["pts"])}
+                                      if pl else {"mode": "flat"})
                     st["ncut"] = ncut
                     if ncut == 0:
                         stats["wall" if pl else "flat"] += 1
                 elif st["mode"] == "wall" and prev is not None:
-                    st["pts"], ok = track(prev, g, st["pts"])
-                    st["ok"] &= ok
+                    # nur die in diesem Bild gefundenen Punkte zählen; ausgefallene bleiben im Spiel (fester Block aus
+                    # dem Anfangsbild, z. B. nach einem Blitz wieder auffindbar)
+                    new_pts, st["ok"] = track(prev, g, st["pts"], st["trk"])
+                    st["pts"] = np.where(st["ok"][:, None], new_pts, st["pts"]).astype(np.float32)
                 if frame is None:
                     frame = Image.fromarray(arr).convert("RGBA")
                 k = min(1.0, (t - w["a"]) / 0.08)  # kurzes Einblenden
@@ -375,7 +419,7 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                     _warp(imgs[i], full_quad(imgs[i], qf.astype(np.float32)), frame, k)
                     continue
                 sim = similarity(st["pts0"][st["ok"]], st["pts"][st["ok"]])
-                q_h = None
+                q_h, moved = None, None
                 if sim is None or sim[2] > 3.0:
                     # Kamera dreht sich: die Wand ändert ihre Perspektive, Verschiebung + Größe reicht nicht mehr.
                     # Dann volle Perspektiv-Abbildung aus den verfolgten Punkten (Wort bleibt im Winkel der Wand).
@@ -383,22 +427,28 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                     if hm is not None and frac >= 0.6:
                         cand = apply_h(hm, st["quad0"]).astype(np.float32)
                         if 0.5 < _area(cand) / max(_area(st["quad0"]), 1e-6) < 2.0:
-                            q_h = cand
+                            q_h, moved = cand, apply_h(hm, st["pts0"])
                 if q_h is not None:
                     st["q"] = q = q_h if "q" not in st else st["q"] * 0.35 + q_h * 0.65
-                    st["fade"] = 1.0
+                    st["fade"], st["miss"] = 1.0, 0
                 elif sim is None or sim[2] > 3.0:
-                    # Wand verloren: Wort bleibt ab jetzt fest an seiner letzten Stelle stehen, ohne Ausblenden.
-                    # Vorher: blendete aus und wieder ein, sobald die Verfolgung kurz wieder griff, oder sprang nach
-                    # flach (Nutzer: "Wort taucht auf, verschwindet kurz, taucht wieder auf")
-                    st["mode"] = "frozen"
+                    # Kein Halt in diesem Bild (Blitz, Zoom-Stoß beim Kill): Wort bleibt kurz stehen, die Verfolgung
+                    # sucht weiter. Erst nach HOLD_S ohne Halt gilt die Wand als verloren: Wort bleibt dann fest an
+                    # seiner letzten Stelle, ohne Ausblenden (Nutzer 2026-11-18: "Wort taucht auf, verschwindet
+                    # kurz, taucht wieder auf").
+                    st["miss"] = st.get("miss", 0) + 1
+                    if st["miss"] > HOLD_S * fps:
+                        st["mode"] = "frozen"
                     q = st.get("q", st["quad0"])
                     st["q"] = q
                 else:
                     sc, tr, _err = sim
                     q_new = st["quad0"] * sc + tr
                     st["q"] = q = q_new if "q" not in st else st["q"] * 0.35 + q_new * 0.65  # glätten gegen Zittern
-                    st["fade"] = 1.0
+                    st["fade"], st["miss"] = 1.0, 0
+                    moved = st["pts0"] * sc + tr
+                if moved is not None and not st["ok"].all():  # ausgefallene Punkte dort suchen, wo die Wand jetzt ist
+                    st["pts"][~st["ok"]] = moved[~st["ok"]]
                 k = min(k, st.get("fade", 1.0))
                 c = q.mean(axis=0)
                 pop = 0.85 + 0.15 * k
@@ -643,6 +693,27 @@ def _in_quad(q: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return s
 
 
+# Punkte für die Verfolgung: nur solche, die sich mit der Wand bewegen. Nutzer-Clip 2026-12-16 ("you see"): die
+# stärksten Ecken lagen auf Türrahmen, Raum hinter der Tür, Bodenkante und Rauch; läuft der Spieler, bewegen sich
+# diese Flächen anders als die Wand (Parallaxe), die Abbildung passte nicht mehr und das Wort fror nach 0,2 s am
+# Bildschirm fest. Testbank (künstliche Wörter, Deckung der Wandstruktur unter dem Wort, Korrelation): ohne Filter
+# und alte Verfolgung im Mittel deutlich schlechter, siehe STATUS.
+TOP_BAND = 30      # oberer Rand (1/4-Auflösung): dort liegt der eingeblendete Killfeed (fest am Bildschirm)
+PLANE_TOL = 0.04   # Abstand der Disparität eines Punkts zur Ebene der Wand (wie das Zusammenfassen in depth_regions)
+
+
+def on_plane(d: np.ndarray, reg: dict, pts: np.ndarray) -> np.ndarray:
+    """Liegen die Punkte in der Ebene der Wandfläche ``reg``? Disparität einer senkrechten Wand ist linear in x
+    (siehe depth_regions); Punkte davor (Waffe, Boden vorne) oder dahinter (Durchgang, Himmel) fallen raus."""
+    ys, xs = np.nonzero(np.repeat(np.repeat(reg["mask"], CELL, 0), CELL, 1))
+    if len(xs) < 2:
+        return np.ones(len(pts), bool)
+    a, b = np.polyfit(xs.astype(np.float64), d[ys, xs].astype(np.float64), 1)
+    xi = np.clip(pts[:, 0].astype(int), 0, d.shape[1] - 1)
+    yi = np.clip(pts[:, 1].astype(int), 0, d.shape[0] - 1)
+    return np.abs(d[yi, xi] - (a * xi + b)) < PLANE_TOL
+
+
 def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarray | None = None) -> dict | None:
     """Größte passende Wandfläche suchen und das Wort darauf legen; Punkte rundherum für die Verfolgung.
     ``full``: Spielbild in voller Auflösung; damit werden Wände über die Tiefenkarte gefunden (sonst über Farbe)."""
@@ -660,7 +731,11 @@ def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarra
     pad = (quad[:, 0].max() - quad[:, 0].min()) * 0.6
     x0, x1 = int(max(quad[:, 0].min() - pad, 0)), int(min(quad[:, 0].max() + pad, size))
     y0, y1 = int(max(quad[:, 1].min() - pad, 0)), int(min(quad[:, 1].max() + pad, size))
-    pts = corners(g, (x0, y0, x1, y1))
+    pts = corners(g, (x0, y0, x1, y1), n=200)
+    pts = pts[pts[:, 1] >= TOP_BAND] if len(pts) else pts
+    if d is not None and len(pts):
+        pts = pts[on_plane(d, reg, pts)]
+    pts = pts[:60]
     if len(pts) < MIN_POINTS:
         return None
     return {"quad": quad, "pts": pts, "side": "wall"}
