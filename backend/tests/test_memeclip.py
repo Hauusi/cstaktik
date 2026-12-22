@@ -3,6 +3,7 @@
 import math
 
 import pytest
+from PIL import Image
 
 from cstaktik import memeclip
 
@@ -515,52 +516,84 @@ def test_line_layout_and_frame_no_jump():
     assert a[0] == b[0] or a[1] == b[1]  # bereits stehende Wörter bewegen sich nicht
 
 
+def _wall_path(quads, a, fps=10):
+    """Bahn wie aus wall_text.trace: ein Viereck je Bild (kleine Auflösung)."""
+    import numpy as np
+
+    return {"n0": int(round(a * fps)), "quads": [np.array(q, np.float32) for q in quads]}
+
+
+def _box_quad(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+WALL_LYR = {"out_w": 1080, "out_h": 1920, "box": 1080, "box_y": 440, "box_x": 0, "y_mid": 764, "band": 380, "fps": 10,
+            "total": 6.0, "cuts": [2.8]}
+LOW = _box_quad(20, 170, 110, 215)    # im Bild y 1120-1300, links: unter der Textzeile, neben dem Fadenkreuz
+UNDER_TEXT = _box_quad(20, 60, 110, 105)  # im Bild y 680-860: genau in der Textzeile
+
+
 def test_split_walls_groups_pick_best_with_wall(tmp_path, monkeypatch):
-    """Je Gruppe das beste Wort mit Wand an die Wand, alle übrigen normal; nie zwei Wörter gleichzeitig."""
+    """Je Gruppe das beste Wort mit Wand an die Wand, alle übrigen normal; nie zwei Wörter gleichzeitig im Text."""
     import subprocess
 
     from cstaktik import wall_text
 
     base = tmp_path / "b.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=108x192:r=10:d=6", str(base)],
-                   check=True)
-    lyr = {"out_w": 108, "out_h": 192, "box": 108, "box_y": 44, "box_x": 0, "y_mid": 60, "band": 36, "total": 6.0,
-           "cuts": [2.8]}
-    monkeypatch.setattr(wall_text, "place_on_wall", lambda g, rgb, asp, full=None: {"quad": QUAD}
-                        if WALLS.get(round(TIMES.pop(0), 1)) else None)
-    QUAD = [[2, 22], [12, 22], [12, 26], [2, 26]]  # kleine Auflösung: im Bild 132-148 px hoch, unter der Textzeile
-    WALLS = {1.5: True}  # nur das zweitbeste Wort der Gruppe 0 hat eine Wand
-    TIMES = []
-    orig = subprocess.run
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=10:d=6",
+                    "-preset", "ultrafast", str(base)], check=True)
+    walls_at = {1.5: LOW}  # nur das zweitbeste Wort der Gruppe 0 hat eine Wand
 
-    def run(cmd, **kw):  # Startzeit des geprüften Bilds mitschreiben
-        if "-ss" in cmd:
-            TIMES.append(float(cmd[cmd.index("-ss") + 1]) - 0.04)
-        return orig(cmd, **kw)
+    def trace(src, a, b, aspect, box_y, box, fps, box_x=0, avoid=None):
+        q = walls_at.get(round(a, 1))
+        return _wall_path([q] * int(round((b - a) * fps)), a) if q else None
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(wall_text, "trace", trace)
 
     def w(txt, a, g, r):
         return {"a": a, "b": a + 2.0, "txt": txt, "j": 0, "group": g, "rank": r, "need": 1, "eligible": True}
 
     walls = [w("DANCING", 1.0, 0, 0), w("TAKE", 1.5, 0, 1), w("LET", 2.0, 0, 2),
              w("BEDROOM", 4.0, 1, 0), w("STEP", 4.3, 1, 1)]
-    keep, moved = memeclip.split_walls(str(base), walls, lyr)
+    keep, moved = memeclip.split_walls(str(base), walls, dict(WALL_LYR))
     assert [x["txt"] for x in keep] == ["TAKE"]  # Gruppe 0: bestes Wort mit Wand
     assert sorted(x["txt"] for x in moved) == ["BEDROOM", "DANCING", "LET", "STEP"]  # alle übrigen normal (jedes Wort)
     assert keep[0]["own"] == 2.0 and keep[0]["b"] == 2.8  # Text läuft weiter, das Wort steht bis zum Schnitt
 
 
 def test_wall_word_stays_until_cut_or_until_text_covers_it():
-    """Wand-Wort und weiterlaufender Text gleichzeitig, aber nie übereinander und nie über den Schnitt."""
-    lyr = {"out_w": 1080, "band": 380, "y_mid": 744}
-    low = {"a": 5.0, "b": 5.4, "scene": 6.2, "quad": [[90, 860], [400, 860], [400, 960], [90, 960]]}
-    high = dict(low, quad=[[90, 700], [400, 700], [400, 800], [90, 800]])
+    """Wand-Wort und weiterlaufender Text gleichzeitig, aber nie übereinander, nie über Schnitt oder Fadenkreuz."""
+    lyr = dict(WALL_LYR, cuts=[])
+    w = {"a": 5.0, "b": 5.4, "scene": 6.2, "path": _wall_path([LOW] * 12, 5.0)}
     nxt = [{"a": 5.4, "txt": "FRIEND"}, {"a": 5.8, "txt": "FRIEND"}]
-    assert memeclip.wall_stay(low, nxt, lyr) == 6.2  # unter der Textzeile: bis zum Schnitt
-    assert memeclip.wall_stay(high, nxt, lyr) == 5.4  # der Text läge darauf: bis zum nächsten Wort
-    assert memeclip.wall_stay(low, [{"a": 5.6, "quad": low["quad"], "txt": "X"}], lyr) == 5.4  # nächstes Wand-Wort
-    assert memeclip.wall_stay(dict(low, quad=None), nxt, lyr) == 5.0
+    assert memeclip.wall_stay(w, nxt, lyr) == 6.2  # unter der Textzeile: bis zum Schnitt
+    under = dict(w, path=_wall_path([UNDER_TEXT] * 12, 5.0))
+    assert memeclip.wall_stay(under, nxt, lyr) == 5.4  # der Text läge darauf: bis zum nächsten Wort
+    into = dict(w, path=_wall_path([LOW] * 7 + [UNDER_TEXT] * 5, 5.0))
+    assert memeclip.wall_stay(into, nxt, lyr) == 5.7  # die Kamera schiebt es unter den Text
+    aim = dict(w, path=_wall_path([LOW] * 8 + [_box_quad(100, 120, 170, 150)] * 4, 5.0))
+    assert memeclip.wall_stay(aim, [], lyr) == 5.8  # läuft ins Fadenkreuz
+    gone = dict(w, path=_wall_path([LOW] * 6 + [_box_quad(-80, 170, 10, 215)] * 6, 5.0))
+    assert memeclip.wall_stay(gone, nxt, lyr) == 5.6  # mit der Wand aus dem Bild
+    other = {"a": 5.6, "txt": "X", "path": _wall_path([LOW], 5.6)}
+    assert memeclip.wall_stay(w, [other], lyr) == 5.6  # nächstes Wand-Wort
+
+
+def test_wall_that_leaves_the_picture_is_not_used():
+    """Läuft die Wand aus dem Bild, bevor das nächste Wort kommt, bleibt das Wort lieber in der Textspur."""
+    w = {"a": 5.0, "b": 6.0, "scene": 6.0, "path": _wall_path([LOW] * 4 + [_box_quad(-80, 170, 10, 215)] * 6, 5.0)}
+    assert not memeclip.wall_stays(w, WALL_LYR)
+    assert memeclip.wall_stays(dict(w, path=_wall_path([LOW] * 10, 5.0)), WALL_LYR)
+
+
+def test_sign_with_several_words_uses_two_rows(tmp_path):
+    """Wortgruppen auf der Wand zweireihig: einreihig wären sie breiter als jede Wand (Breite/Höhe bis 11)."""
+    font = str(memeclip.LYRIC_FONT)
+    for txt, rows in (("WORT", "1"), ("LANGES WORT", "2"), ("EIN LANGES WORT", "2")):
+        p = tmp_path / "s.png"
+        memeclip.word_png(txt, p, 0, font, wall=True)
+        assert Image.open(p).info["rows"] == rows
+        assert memeclip.png_aspect(p) < memeclip.WALL_MAX_ASPECT
 
 
 def test_whisper_falls_back_to_smaller_model(monkeypatch):

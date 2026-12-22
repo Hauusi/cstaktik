@@ -287,3 +287,49 @@ def test_apply_word_has_no_lag_in_fast_pan(tmp_path, monkeypatch):
         xs.append(np.nonzero(m)[1].mean())
     err = [abs((xs[i] - xs[5]) + (shifts[i] - shifts[5])) for i in range(6, n)]
     assert max(err) < 2.0, [round(e, 1) for e in err]
+
+
+def _pan(shifts, size=360, pad=700, seed=8):
+    """Video-Bilder: großes Zufallsmuster, um ``shifts`` Pixel (je Bild, summiert) nach links geschoben."""
+    rng = np.random.default_rng(seed)
+    ky, kx = np.meshgrid(np.fft.fftfreq(size), np.fft.fftfreq(size + pad), indexing="ij")
+    big = np.fft.ifft2(np.fft.fft2(rng.normal(0, 1, (size, size + pad))) * np.exp(-(kx ** 2 + ky ** 2) / (2 * 0.04 ** 2))).real
+    big = np.clip((big - big.mean()) / big.std() * 40 + 120, 0, 255).astype(np.uint8)
+    return [np.repeat(big[:, s:s + size, None], 3, axis=2) for s in np.cumsum(shifts)]
+
+
+def test_word_leaves_the_picture_with_its_wall(tmp_path, monkeypatch):
+    """Die Kamera dreht sich von der Wand weg: das Wort geht mit hinaus. Vorher blieb es nach 0,2 s ohne Halt am
+    Bildschirm kleben und wanderte mit der Kamera mit."""
+    import subprocess
+
+    size, steps = 1080, [0] * 3 + [40] * 24
+    src = tmp_path / "in.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size}x{size}", "-r", "30",
+                    "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "8", "-pix_fmt", "yuv444p", str(src)],
+                   input=b"".join(f.tobytes() for f in _pan(steps, size, 1100)), check=True)
+
+    def fake_place(g, rgb, aspect, full=None, avoid=None):
+        quad = np.array([[40, 120], [100, 120], [100, 140], [40, 140]], np.float32)
+        return {"quad": quad, "pts": wt.corners(g, (16, 80, 130, 180), n=40), "side": "wall"}
+
+    monkeypatch.setattr(wt, "place_on_wall", fake_place)
+    p = wt.trace(str(src), 0.0, len(steps) / 30, 3.0, 0, size, 30)
+    x = np.array([q[:, 0].mean() for q in p["quads"]])
+    want = 70 - np.cumsum(steps) / wt.SCALE
+    assert len(x) == len(steps)
+    assert np.abs(x - want).max() < 6  # auch lange nachdem die Wand aus dem Bild ist (Mitte bei x = -170)
+    assert wt.shown_share(p["quads"][-1], size // wt.SCALE) == 0
+
+
+def test_place_on_wall_avoids_text_line():
+    """Passt das Wort an derselben Wand auch neben die Textzeile, kommt es dorthin."""
+    size = 270
+    n = size // wt.CELL
+    mask = np.zeros((n, n), bool)
+    mask[4:24, 2:12] = True
+    free, _ = wt.wall_quad({"mask": mask}, size, 3.0)
+    band = (0, 70, size, 125)
+    q, _ = wt.wall_quad({"mask": mask}, size, 3.0, [band])
+    assert free[:, 1].min() < band[3] and free[:, 1].max() > band[1]  # ohne Vorgabe: mitten in der Textzeile
+    assert q[:, 1].min() >= band[3] or q[:, 1].max() <= band[1]

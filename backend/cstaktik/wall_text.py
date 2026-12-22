@@ -35,8 +35,11 @@ def _gray(rgb: np.ndarray) -> np.ndarray:
 
 def _blur(a: np.ndarray) -> np.ndarray:
     k = np.array([1, 4, 6, 4, 1], np.float32) / 16
-    a = np.apply_along_axis(lambda r: np.convolve(r, k, mode="same"), 1, a)
-    return np.apply_along_axis(lambda c: np.convolve(c, k, mode="same"), 0, a)
+    for ax in (1, 0):  # wie np.convolve(..., "same") je Zeile und Spalte, außerhalb des Bilds 0
+        p = np.pad(a, [(2, 2) if x == ax else (0, 0) for x in (0, 1)])
+        n = a.shape[ax]
+        a = sum(k[i] * (p[:, i:i + n] if ax else p[i:i + n]) for i in range(5))
+    return a
 
 
 def corners(g: np.ndarray, mask: tuple[int, int, int, int], n: int = 60) -> np.ndarray:
@@ -53,12 +56,17 @@ def corners(g: np.ndarray, mask: tuple[int, int, int, int], n: int = 60) -> np.n
     pts = []
     thr = max(sub.max() * 0.01, 1e-3)
     order = np.argsort(sub, axis=None)[::-1]
+    h, w = sub.shape
+    free = np.ones((h + 8, w + 8), bool)  # belegt: näher als 5 px an einem schon gewählten Punkt
+    dy, dx = np.mgrid[-4:5, -4:5]
+    near = dx ** 2 + dy ** 2 < 25
     for idx in order[: n * 40]:
-        y, x = divmod(int(idx), sub.shape[1])
+        y, x = divmod(int(idx), w)
         if sub[y, x] < thr:
             break
-        if all((x - px) ** 2 + (y - py) ** 2 >= 25 for px, py in pts):
+        if free[y + 4, x + 4]:
             pts.append((x, y))
+            free[y:y + 9, x:x + 9][near] = False
             if len(pts) >= n:
                 break
     return np.array([(x + x0, y + y0) for x, y in pts], np.float32)
@@ -144,7 +152,7 @@ def ransac_h(src: np.ndarray, dst: np.ndarray, iters: int = 120, tol: float = 1.
 
 
 MATCH_MAX = 400.0  # mittlere quadratische Abweichung eines Blocks, ab der er als nicht gefunden gilt
-HOLD_S = 0.2  # so lange darf die Verfolgung ohne Halt sein (Blitz, Zoom-Stoß beim Kill), bevor die Wand als verloren gilt
+HOLD_S = 0.2  # so lange ohne Halt (Blitz, Zoom-Stoß beim Kill): danach zählt eine Wand nur nahe der erwarteten Stelle
 
 
 def _ssd(tpl: np.ndarray, cur: np.ndarray, cx: int, cy: int, R: int) -> np.ndarray | None:
@@ -344,14 +352,17 @@ def _area(q: np.ndarray) -> float:
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2)
 
 
-def _warp(word: "Image.Image", quad_full: np.ndarray, frame: "Image.Image", alpha: float) -> None:
-    """Wort-Bild perspektivisch auf das Viereck (volle Auflösung, Bildkoordinaten) legen."""
+def _warp(word: "Image.Image", quad_full: np.ndarray, frame: "Image.Image", alpha: float,
+          clip: tuple[int, int, int, int] | None = None) -> None:
+    """Wort-Bild perspektivisch auf das Viereck (volle Auflösung, Bildkoordinaten) legen, nur innerhalb ``clip``
+    (Spielbild): mit der Wand aus dem Bild laufende Wörter werden am Rand abgeschnitten wie die Wand selbst."""
     from PIL import Image
 
     x0, y0 = np.floor(quad_full.min(axis=0)).astype(int)
     x1, y1 = np.ceil(quad_full.max(axis=0)).astype(int)
-    x0, y0 = max(x0, 0), max(y0, 0)
-    x1, y1 = min(x1, frame.width), min(y1, frame.height)
+    cx0, cy0, cx1, cy1 = clip or (0, 0, frame.width, frame.height)
+    x0, y0 = max(x0, cx0), max(y0, cy0)
+    x1, y1 = min(x1, cx1), min(y1, cy1)
     if x1 - x0 < 4 or y1 - y0 < 4:
         return
     w, h = word.size
@@ -395,114 +406,166 @@ def full_quad(im: "Image.Image", quad: np.ndarray) -> np.ndarray:
         np.float32)
 
 
+REFIND_PX = 12.0   # so nah (1/4-Auflösung) an der mitgeführten Lage gilt eine wiedergefundene Wand als dieselbe
+
+
+def camera_move(prev: np.ndarray, cur: np.ndarray) -> tuple[float, np.ndarray] | None:
+    """Bewegung des ganzen Spielbilds von ``prev`` nach ``cur`` (Größe, Verschiebung) aus Ecken im ganzen Bild. Ohne
+    Killfeed-Streifen oben und ohne das untere rechte Viertel (Waffe). None, wenn nichts zusammenpasst (Blitz)."""
+    h, w = cur.shape
+    pts = corners(prev, (PATCH + 1, TOP_BAND, w - PATCH - 1, h - PATCH - 1), n=120)
+    if len(pts):
+        pts = pts[~((pts[:, 0] > w * 0.55) & (pts[:, 1] > h * 0.55))][:70]
+    if len(pts) < 2 * MIN_POINTS:
+        return None
+    new, ok = track(prev, cur, pts)
+    if ok.sum() < 2 * MIN_POINTS:
+        return None
+    sim = similarity(pts[ok], new[ok])
+    if sim is None or sim[2] > 4.0:  # nahe und ferne Flächen laufen verschieden schnell: etwas Streuung ist normal
+        return None
+    return sim[0], sim[1]
+
+
+class Follow:
+    """Ein Wort an einer Wand, Bild für Bild (Koordinaten der kleinen Auflösung). ``wall`` False: keine Wand."""
+
+    def __init__(self, g: np.ndarray, game: np.ndarray, aspect: float, fps: float, avoid: list | None = None):
+        pl = place_on_wall(g, game[::SCALE, ::SCALE], aspect, full=game, **({"avoid": avoid} if avoid else {}))
+        self.wall, self.fps, self.miss = pl is not None, fps, 0
+        if pl:
+            self.quad0 = self.q = pl["quad"]
+            self.pts0, self.pts = pl["pts"], pl["pts"].copy()
+            self.trk = track_start(g, pl["pts"])
+
+    def step(self, prev: np.ndarray, g: np.ndarray) -> np.ndarray:
+        """Ein Bild weiter: neue Lage des Worts."""
+        old = self.pts
+        # nur die in diesem Bild gefundenen Punkte zählen; ausgefallene bleiben im Spiel (fester Block aus dem
+        # Anfangsbild, z. B. nach einem Blitz wieder auffindbar)
+        self.pts, ok = track(prev, g, self.pts, self.trk)
+        q, moved = None, None
+        sim = similarity(self.pts0[ok], self.pts[ok])
+        if sim is None or sim[2] > 3.0:
+            # Kamera dreht sich: die Wand ändert ihre Perspektive, Verschiebung + Größe reicht nicht mehr. Dann volle
+            # Perspektiv-Abbildung aus den verfolgten Punkten (Wort bleibt im Winkel der Wand).
+            hm, frac = ransac_h(self.pts0[ok], self.pts[ok], tol=2.0)
+            if hm is not None and frac >= 0.6:
+                cand = apply_h(hm, self.quad0).astype(np.float32)
+                if 0.5 < _area(cand) / max(_area(self.quad0), 1e-6) < 2.0:
+                    q, moved = cand, apply_h(hm, self.pts0)
+        else:
+            # ohne Glättung: die Verfolgung zittert nur um ~0,1 px, eine Glättung aus dem Vorbild ließ das Wort bei
+            # schnellen Schwenks eine halbe Bildbewegung hinterherlaufen (Nutzer-Clip 183020: bis 82 px)
+            q, moved = self.quad0 * sim[0] + sim[1], self.pts0 * sim[0] + sim[1]
+        cam = None
+        if q is None or self.miss > HOLD_S * self.fps:
+            cam = camera_move(prev, g)
+        if q is not None and self.miss > HOLD_S * self.fps:  # länger ohne Halt: nur an der erwarteten Stelle wieder annehmen
+            want = self.q * cam[0] + cam[1] if cam else self.q
+            if np.abs(q.mean(axis=0) - want.mean(axis=0)).max() > REFIND_PX:
+                q = None
+        if q is None:
+            # Kein Halt an der Wand (verdeckt, Blitz, Wand läuft aus dem Bild): das Wort bewegt sich mit der Kamera
+            # weiter und verlässt mit seiner Wand das Bild. Vorher blieb es nach 0,2 s am Bildschirm kleben und
+            # wanderte so mit der Kamera mit (Nutzer: "Wörter an Wände sollen fixe Punkte haben").
+            self.miss += 1
+            if cam:
+                self.q, self.pts = self.q * cam[0] + cam[1], (old * cam[0] + cam[1]).astype(np.float32)
+            else:
+                self.pts = old
+            return self.q
+        self.q, self.miss = q, 0
+        if not ok.all():  # ausgefallene Punkte dort suchen, wo die Wand jetzt ist
+            self.pts[~ok] = moved[~ok]
+        return self.q
+
+
+def shown_share(q: np.ndarray, size: int) -> float:
+    """Anteil des Worts (Rahmen des Vierecks, kleine Auflösung), der im Spielbild liegt."""
+    x0, y0, x1, y1 = *q.min(axis=0), *q.max(axis=0)
+    w, h = min(x1, size) - max(x0, 0), min(y1, size) - max(y0, 0)
+    return float(max(w, 0) * max(h, 0) / max((x1 - x0) * (y1 - y0), 1e-6))
+
+
+def trace(src: str, a: float, b: float, aspect: float, box_y: int, box: int, fps: int, box_x: int = 0,
+          avoid: list | None = None) -> dict | None:
+    """Wand für ein Wort im ersten Bild ab ``a`` suchen und bis ``b`` verfolgen. Rückgabe {"n0": erstes Bild, "quads":
+    Lage je Bild (kleine Auflösung)} oder None ohne Wand. Auswahl und Einblendung nutzen dieselbe Bahn: vorher prüfte
+    die Auswahl ein zwei Bilder späteres Bild und die Einblendung fand eine andere Wand (Wort lag unter dem Text)."""
+    n0 = int(np.ceil(a * fps - 1e-6))
+    n = max(int(np.ceil(b * fps - 1e-6)) - n0, 1)
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", *(["-ss", f"{(n0 - 0.5) / fps:.5f}"] if n0 else []), "-i", src,
+                            "-frames:v", str(n), "-vf", f"crop={box}:{box}:{box_x}:{box_y}", "-f", "rawvideo",
+                            "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    fo, prev, quads = None, None, []
+    try:
+        for _ in range(n):
+            raw = dec.stdout.read(box * box * 3)
+            if len(raw) < box * box * 3:
+                break
+            game = np.frombuffer(raw, np.uint8).reshape(box, box, 3)
+            g = _gray(game)
+            if fo is None:
+                fo = Follow(g, game, aspect, fps, avoid)
+                if not fo.wall:
+                    return None
+                quads.append(fo.q)
+            else:
+                quads.append(fo.step(prev, g))
+            prev = g
+    finally:
+        dec.kill()
+        dec.stdout.close()
+        dec.wait()
+    return {"n0": n0, "quads": quads} if quads else None
+
+
 def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int, flat_y: int,
           enc: list[str], size: tuple[int, int] = (1080, 1920), box_x: int = 0) -> dict:
-    """Wörter auf Wände legen. ``words``: [{"a", "b", "png"}] (Zeiten im Video, Bild des Worts).
-    Ton wird unverändert übernommen. Rückgabe: wie viele an der Wand klebten und wie viele flach standen."""
+    """Wörter auf Wände legen. ``words``: [{"a", "b", "png", "path"}] (Zeiten im Video, Bild des Worts, Bahn aus
+    ``trace``; ohne Bahn wird sie hier gesucht). Ton wird unverändert übernommen. Rückgabe: wie viele an der Wand
+    klebten und wie viele flach standen."""
     from PIL import Image
 
     w_out, h_out = size
+    imgs = {i: Image.open(w["png"]).convert("RGBA") for i, w in enumerate(words)}
+    paths = {i: w["path"] if w.get("path") else trace(src, w["a"], w["b"], word_aspect(imgs[i]), box_y, box, fps, box_x)
+             for i, w in enumerate(words)}
+    stats = {"wall": sum(p is not None for p in paths.values()), "flat": sum(p is None for p in paths.values())}
     dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            stdout=subprocess.PIPE)
     encp = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w_out}x{h_out}",
                              "-r", str(fps), "-i", "-", "-i", src, "-map", "0:v", "-map", "1:a", "-c:a", "copy",
                              *enc, out], stdin=subprocess.PIPE)
-    n_frame, prev, stats = 0, None, {"wall": 0, "flat": 0}
-    active: dict[int, dict] = {}
-    imgs = {i: Image.open(w["png"]).convert("RGBA") for i, w in enumerate(words)}
-    row = w_out * 3
+    n_frame, row, clip = 0, w_out * 3, (box_x, box_y, box_x + box, box_y + box)
     try:
         while True:
             raw = dec.stdout.read(row * h_out)
             if len(raw) < row * h_out:
                 break
-            t = n_frame / fps
-            arr = np.frombuffer(raw, np.uint8).reshape(h_out, w_out, 3)
-            game = arr[box_y:box_y + box, box_x:box_x + box]
-            g = _gray(game)
-            frame = None
+            t, frame = n_frame / fps, None
             for i, w in enumerate(words):
-                if not (w["a"] <= t < w["b"]):
-                    active.pop(i, None)
+                if not (w["a"] <= t + 1e-6 < w["b"]):
                     continue
-                st = active.get(i)
-                ncut = sum(1 for c in w.get("cuts") or [] if c <= t + 0.5 / fps)
-                if st is not None and st.get("ncut", 0) != ncut:  # Schnitt: neue Szene, neue Wand suchen
-                    st = None
-                if st is None:  # Wortbeginn oder nach einem Schnitt: Wand suchen
-                    im = imgs[i]
-                    pl = place_on_wall(g, game[::SCALE, ::SCALE], word_aspect(im), full=game)
-                    st = active[i] = ({"mode": "wall", "quad0": pl["quad"], "pts0": pl["pts"], "pts": pl["pts"].copy(),
-                                       "ok": np.ones(len(pl["pts"]), bool), "trk": track_start(g, pl["pts"])}
-                                      if pl else {"mode": "flat"})
-                    st["ncut"] = ncut
-                    if ncut == 0:
-                        stats["wall" if pl else "flat"] += 1
-                elif st["mode"] == "wall" and prev is not None:
-                    # nur die in diesem Bild gefundenen Punkte zählen; ausgefallene bleiben im Spiel (fester Block aus
-                    # dem Anfangsbild, z. B. nach einem Blitz wieder auffindbar)
-                    st["pts"], st["ok"] = track(prev, g, st["pts"], st["trk"])
                 if frame is None:
-                    frame = Image.fromarray(arr).convert("RGBA")
-                k = min(1.0, (t - w["a"]) / 0.08)  # kurzes Einblenden
-                if st["mode"] == "flat":
-                    if t >= w.get("own", w["b"]):  # keine Wand: nur bis zum nächsten Wort (nicht über die Textspur)
+                    frame = Image.fromarray(np.frombuffer(raw, np.uint8).reshape(h_out, w_out, 3)).convert("RGBA")
+                k = min(1.0, max(t - w["a"], 0.0) / 0.08)  # kurzes Einblenden
+                p = paths[i]
+                if p is None:  # keine Wand: nur bis zum nächsten Wort (nicht über die Textspur)
+                    if t >= w.get("own", w["b"]):
                         continue
-                    im = imgs[i]
-                    sc = min(0.7, w_out * 0.6 / im.width)
-                    small = im.resize((int(im.width * sc), int(im.height * sc)), Image.BICUBIC)
+                    sc = min(0.7, w_out * 0.6 / imgs[i].width)
+                    small = imgs[i].resize((int(imgs[i].width * sc), int(imgs[i].height * sc)), Image.BICUBIC)
                     frame.alpha_composite(small, ((w_out - small.width) // 2, flat_y - small.height // 2))
                     continue
-                if st["mode"] == "lost":
-                    continue
-                if st["mode"] == "frozen":  # Wand verloren: an der letzten Stelle stehen lassen
-                    q = st["q"]
-                    c = q.mean(axis=0)
-                    qf = ((q - c) * (0.85 + 0.15 * k) + c) * SCALE + [box_x, box_y]
-                    _warp(imgs[i], full_quad(imgs[i], qf.astype(np.float32)), frame, k)
-                    continue
-                sim = similarity(st["pts0"][st["ok"]], st["pts"][st["ok"]])
-                q_h, moved = None, None
-                if sim is None or sim[2] > 3.0:
-                    # Kamera dreht sich: die Wand ändert ihre Perspektive, Verschiebung + Größe reicht nicht mehr.
-                    # Dann volle Perspektiv-Abbildung aus den verfolgten Punkten (Wort bleibt im Winkel der Wand).
-                    hm, frac = ransac_h(st["pts0"][st["ok"]], st["pts"][st["ok"]], tol=2.0)
-                    if hm is not None and frac >= 0.6:
-                        cand = apply_h(hm, st["quad0"]).astype(np.float32)
-                        if 0.5 < _area(cand) / max(_area(st["quad0"]), 1e-6) < 2.0:
-                            q_h, moved = cand, apply_h(hm, st["pts0"])
-                if q_h is not None:
-                    st["q"] = q = q_h
-                    st["fade"], st["miss"] = 1.0, 0
-                elif sim is None or sim[2] > 3.0:
-                    # Kein Halt in diesem Bild (Blitz, Zoom-Stoß beim Kill): Wort bleibt kurz stehen, die Verfolgung
-                    # sucht weiter. Erst nach HOLD_S ohne Halt gilt die Wand als verloren: Wort bleibt dann fest an
-                    # seiner letzten Stelle, ohne Ausblenden (Nutzer 2026-11-18: "Wort taucht auf, verschwindet
-                    # kurz, taucht wieder auf").
-                    st["miss"] = st.get("miss", 0) + 1
-                    if st["miss"] > HOLD_S * fps:
-                        st["mode"] = "frozen"
-                    q = st.get("q", st["quad0"])
-                    st["q"] = q
-                else:
-                    sc, tr, _err = sim
-                    q_new = st["quad0"] * sc + tr
-                    # ohne Glättung: die Verfolgung zittert nur um ~0,1 px, eine Glättung aus dem Vorbild ließ das Wort bei
-                    # schnellen Schwenks eine halbe Bildbewegung hinterherlaufen (Nutzer-Clip 183020: bis 82 px)
-                    st["q"] = q = q_new
-                    st["fade"], st["miss"] = 1.0, 0
-                    moved = st["pts0"] * sc + tr
-                if moved is not None and not st["ok"].all():  # ausgefallene Punkte dort suchen, wo die Wand jetzt ist
-                    st["pts"][~st["ok"]] = moved[~st["ok"]]
-                k = min(k, st.get("fade", 1.0))
+                q = p["quads"][min(max(n_frame - p["n0"], 0), len(p["quads"]) - 1)]
                 c = q.mean(axis=0)
-                pop = 0.85 + 0.15 * k
-                qf = ((q - c) * pop + c) * SCALE + [box_x, box_y]
-                _warp(imgs[i], full_quad(imgs[i], qf.astype(np.float32)), frame, k)
-            if frame is not None:
-                arr = np.asarray(frame.convert("RGB"))
-            encp.stdin.write(arr.tobytes())
-            prev = g
+                qf = ((q - c) * (0.85 + 0.15 * k) + c) * SCALE + [box_x, box_y]
+                if w["b"] > w.get("own", w["b"]):  # stehen geblieben, während der Text weiterläuft: weich ausblenden
+                    k = min(k, max((w["b"] - t) / 0.1, 0.0))
+                _warp(imgs[i], full_quad(imgs[i], qf.astype(np.float32)), frame, k, clip)
+            encp.stdin.write(raw if frame is None else np.asarray(frame.convert("RGB")).tobytes())
             n_frame += 1
     finally:
         encp.stdin.close()
@@ -604,10 +667,15 @@ def _fit_line(x: np.ndarray, y: np.ndarray) -> tuple[float, float] | None:
     return float(a), float(b)
 
 
-def wall_quad(reg: dict, size: int, aspect: float) -> tuple[np.ndarray, float] | None:
+AVOID_COST = 0.5  # ein Platz unter der Textzeile oder am Fadenkreuz zählt nur so viel seiner Fläche
+
+
+def wall_quad(reg: dict, size: int, aspect: float, avoid: list | None = None) -> tuple[np.ndarray, float] | None:
     """Wort-Viereck in einer Fläche: Ober- und Unterkante der Fläche je Spalte messen, als Geraden anpassen. Beide
     Geraden laufen zum selben Fluchtpunkt auf dem Horizont; das Wort liegt zwischen ihnen und hat deren Neigung.
-    Rückgabe: Viereck (links oben, rechts oben, rechts unten, links unten) und Fläche des Worts."""
+    ``avoid``: Rechtecke (x0, y0, x1, y1), die möglichst frei bleiben (Textzeile, Fadenkreuz): dort muss das Wort
+    weg, sobald der Text weiterläuft. Rückgabe: Viereck (links oben, rechts oben, rechts unten, links unten) und
+    Fläche des Worts (mit Abzug)."""
     m = reg["mask"]
     n = m.shape[0]
     cols = [u for u in range(n) if m[:, u].any()]
@@ -702,28 +770,32 @@ def wall_quad(reg: dict, size: int, aspect: float) -> tuple[np.ndarray, float] |
             if hw < size * 0.07:
                 continue
             f = hw / hm
-            # senkrecht mittig auf der Wand, aber Mitte des Worts nicht unter 64 % der Bildhöhe
-            f0 = (1 - f) / 2
-            q = np.array([[xl, tl + f0 * hl], [xr, tr + f0 * hr], [xr, tr + (f0 + f) * hr], [xl, tl + (f0 + f) * hl]],
-                         np.float32)
-            # zu steil wirkt falsch (gesehen an zackigen Kanten): mittlere Neigung höchstens MAX_SLOPE
-            if abs(((q[1, 1] - q[0, 1]) + (q[2, 1] - q[3, 1])) / 2 / w) > MAX_SLOPE:
-                continue
-            # Breite passt nur, wenn das Wort nicht schmaler gedrückt würde als es ist
-            if w > hw * aspect * 1.35:
-                continue
-            area = float(w * hw)
-            if q[:, 1].mean() > size * 0.66 or q[:, 1].min() < size * 0.06:
-                continue
-            # Viereck muss in der Fläche liegen (mind. 85 % der Zellen unter dem Wort gehören dazu)
-            yy, xx = np.mgrid[0:n, 0:n]
-            cx, cy = (xx + 0.5) * CELL, (yy + 0.5) * CELL
-            inside = _in_quad(q, cx, cy)
-            if inside.sum() < 3 or m[inside].mean() < 0.85:
-                continue
-            if best is None or area > best[1]:
+            # senkrecht mittig auf der Wand, sonst höher oder tiefer; Mitte des Worts nicht unter 64 % der Bildhöhe
+            for f0 in ((1 - f) / 2, *((0.8 * (1 - f), 0.2 * (1 - f)) if avoid else ())):
+                q = np.array([[xl, tl + f0 * hl], [xr, tr + f0 * hr], [xr, tr + (f0 + f) * hr],
+                              [xl, tl + (f0 + f) * hl]], np.float32)
+                # zu steil wirkt falsch (gesehen an zackigen Kanten): mittlere Neigung höchstens MAX_SLOPE
+                if abs(((q[1, 1] - q[0, 1]) + (q[2, 1] - q[3, 1])) / 2 / w) > MAX_SLOPE:
+                    continue
+                # Breite passt nur, wenn das Wort nicht schmaler gedrückt würde als es ist
+                if w > hw * aspect * 1.35:
+                    continue
+                if q[:, 1].mean() > size * 0.66 or q[:, 1].min() < size * 0.06:
+                    continue
+                area = float(w * hw)
+                (qx0, qy0), (qx1, qy1) = q.min(axis=0), q.max(axis=0)
+                if any(qx0 < x1_ and x0_ < qx1 and qy0 < y1_ and y0_ < qy1 for x0_, y0_, x1_, y1_ in avoid or ()):
+                    area *= AVOID_COST
+                if best is not None and area <= best[1]:
+                    continue
+                # Viereck muss in der Fläche liegen (mind. 85 % der Zellen unter dem Wort gehören dazu)
+                yy, xx = np.mgrid[0:n, 0:n]
+                cx, cy = (xx + 0.5) * CELL, (yy + 0.5) * CELL
+                inside = _in_quad(q, cx, cy)
+                if inside.sum() < 3 or m[inside].mean() < 0.85:
+                    continue
                 best = (q, area)
-        if best is not None:
+        if best is not None and not avoid:
             break
     return best
 
@@ -759,7 +831,8 @@ def on_plane(d: np.ndarray, reg: dict, pts: np.ndarray) -> np.ndarray:
     return np.abs(d[yi, xi] - (a * xi + b)) < PLANE_TOL
 
 
-def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarray | None = None) -> dict | None:
+def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarray | None = None,
+                  avoid: list | None = None) -> dict | None:
     """Größte passende Wandfläche suchen und das Wort darauf legen; Punkte rundherum für die Verfolgung.
     ``full``: Spielbild in voller Auflösung; damit werden Wände über die Tiefenkarte gefunden (sonst über Farbe)."""
     size = g.shape[0]
@@ -767,7 +840,7 @@ def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarra
     d = depth_map(full, size) if full is not None else None
     regs = depth_regions(d, rgb) if d is not None else wall_regions(rgb, g)
     for reg in regs:
-        r = wall_quad(reg, size, aspect)
+        r = wall_quad(reg, size, aspect, avoid)
         if r is not None:
             cands.append((r[1], r[0], reg))
     if not cands:

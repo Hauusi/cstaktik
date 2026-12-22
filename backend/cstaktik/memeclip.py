@@ -3139,9 +3139,13 @@ def wall_fits(wb: float, b: float, sung: float | None) -> bool:
 
 
 # Ein Wand-Wort gehört zur Wand, nicht zur Textzeile: es bleibt so lange stehen (höchstens bis zum Schnitt), während der
-# Text darüber weiterläuft, wenn beide sich nicht überdecken. Gemessen an 8 Wand-Stellen der Testbank: das Wort
-# beginnt 304-587 px unter der Oberkante des Spielbilds (7 von 8 ab 407), die Textzeile endet bei etwa 405 (eine Reihe).
+# Text darüber weiterläuft, solange beide sich nicht überdecken.
 WALL_STAY_S = 1.4
+WALL_SEEN = 0.6      # so viel des Worts muss im Spielbild liegen, sonst gilt es als verlassen
+WALL_ROW_MIN = 50    # kleinere Buchstaben (bei 1080) sind am Handy nicht zu lesen: dann groß in die Textspur
+WALL_ROW_PX = 90     # ab dieser Buchstabenhöhe (bei 1080) bringt mehr Größe nichts mehr
+WALL_STAY_PX = 40    # eine Sekunde mehr Standzeit wiegt so viel wie so viele Pixel Buchstabenhöhe
+WALL_RANK_PX = 12    # ein schwächer betontes Wort muss je Rang so viel höhere Buchstaben haben, um vorzugehen
 
 
 def text_box(txt: str, lyr: dict) -> tuple[float, float, float, float]:
@@ -3155,22 +3159,48 @@ def text_box(txt: str, lyr: dict) -> tuple[float, float, float, float]:
             (lyr["out_w"] + (r_ - l)) / 2, lyr["y_mid"] + (b - tp) / 2)
 
 
-def wall_stay(w: dict, others: list[dict], lyr: dict, gap: float = 12.0) -> float:
-    """Bis wann ein Wand-Wort stehen bleibt: bis zum Schnitt bzw. ``WALL_STAY_S``, höchstens bis zum nächsten Wort,
-    das an der Wand steht oder das es in der Textspur überdecken würde. ``w["quad"]``: Ecken im fertigen Bild."""
-    if w.get("quad") is None:
-        return w["a"]
-    end = w.get("scene") or w["b"]
-    xs, ys = [p[0] for p in w["quad"]], [p[1] for p in w["quad"]]
-    for x in sorted(others, key=lambda o: o["a"]):
-        if x["a"] <= w["a"] or x["a"] >= end:
+def _path_boxes(w: dict, lyr: dict):
+    """(Zeit, Rahmen im fertigen Bild, sichtbarer Anteil) je Bild der Bahn eines Wand-Worts."""
+    from cstaktik import wall_text
+
+    for i, q in enumerate(w["path"]["quads"]):
+        (x0, y0), (x1, y1) = q.min(axis=0) * wall_text.SCALE, q.max(axis=0) * wall_text.SCALE
+        yield ((w["path"]["n0"] + i) / lyr["fps"], (x0 + lyr["box_x"], y0 + lyr["box_y"], x1 + lyr["box_x"],
+               y1 + lyr["box_y"]), wall_text.shown_share(q, lyr["box"] // wall_text.SCALE))
+
+
+def _hit(p: tuple, q: tuple, gap: float = 12.0) -> bool:
+    return p[0] - gap < q[2] and q[0] - gap < p[2] and p[1] - gap < q[3] and q[1] - gap < p[3]
+
+
+def wall_stays(w: dict, lyr: dict) -> bool:
+    """Bleibt die Wand im Bild, bis das nächste Wort kommt? Sonst verschwindet das Wort mit ihr, bevor man es lesen
+    kann (dann lieber in die Textspur)."""
+    end = min(w["b"], w["scene"])
+    seen = [share >= WALL_SEEN for t, _, share in _path_boxes(w, lyr) if t < end]
+    return bool(seen) and sum(seen) >= 0.85 * len(seen)
+
+
+def wall_stay(w: dict, others: list[dict], lyr: dict) -> float:
+    """Bis wann ein Wand-Wort stehen bleibt: bis zum Schnitt bzw. ``WALL_STAY_S``, höchstens bis es mit seiner Wand
+    aus dem Bild läuft, das Fadenkreuz oder den Text überdecken würde oder das nächste Wand-Wort kommt."""
+    later = sorted((x for x in others if x["a"] > w["a"]), key=lambda x: x["a"])
+    own = max(min([w["b"], w["scene"], *(x["a"] for x in later[:1])]), w["a"] + 0.15)
+    end = min([w["scene"], *(x["a"] for x in later if x.get("path"))])
+    texts = [(x["a"], y["a"] if y else 1e9, text_box(x["txt"], lyr)) for x, y in zip(later, [*later[1:], None])
+             if not x.get("path")]
+    cx, cy, m = lyr["box_x"] + lyr["box"] / 2, lyr["box_y"] + lyr["box"] / 2, lyr["box"] * 0.06
+    for t, bx, share in _path_boxes(w, lyr):
+        if t < own:
             continue
-        if x.get("quad") is None:
-            x0, y0, x1, y1 = text_box(x["txt"], lyr)
-            if x1 + gap < min(xs) or x0 - gap > max(xs) or y1 + gap < min(ys) or y0 - gap > max(ys):
-                continue
-        return max(min(w["b"], x["a"]), w["a"] + 0.15)
-    return end
+        if t >= end:
+            break
+        # das Ausblenden (0,1 s) soll vorbei sein, bevor sich etwas überdeckt
+        if share < WALL_SEEN or _hit(bx, (cx - m, cy - m, cx + m, cy + m), 0.0) or \
+                any(a - 0.1 <= t < e and _hit(bx, tb) for a, e, tb in texts if a < end):
+            end = t
+            break
+    return max(end, own)
 
 
 def one_scene(a: float, b: float, cuts: list[float]) -> tuple[float, float]:
@@ -3195,6 +3225,21 @@ SIGN_SIDE = (150, 96, 0)       # Seitenflächen (Tiefe)
 SIGN_EDGE = (110, 60, 0)       # feine Kante um die Vorderseite
 
 
+# Mehrere Wörter in einer Reihe sind für eine Wand zu breit (Nutzer-Song nachgestellt: 9 von 11 Gruppen bei
+# Breite/Höhe 7,5-11, nach dem Drop keine einzige an der Wand): ab diesem Verhältnis zwei Reihen.
+SIGN_TWO_ROWS = 4.5
+
+
+def sign_rows(text: str, font) -> str:
+    """Schild-Text, mehrere breite Wörter in zwei möglichst gleich breiten Reihen."""
+    ws = text.split()
+    l, t, r, b = font.getbbox(text)
+    if len(ws) < 2 or (r - l) <= SIGN_TWO_ROWS * (b - t):
+        return text
+    cut = min(range(1, len(ws)), key=lambda k: max(font.getlength(" ".join(ws[:k])), font.getlength(" ".join(ws[k:]))))
+    return " ".join(ws[:cut]) + "\n" + " ".join(ws[cut:])
+
+
 def sign_png(text: str, path: Path, font_file: str) -> None:
     """Wand-Wort als 3D-Schild: gelbe Vorderseite, dunklere Tiefe nach unten, weiches Leuchten rundherum. Die
     Lage der Vorderseite (ohne Tiefe und Leuchten) steht im Bild als "inner": nur sie wird auf die Wand gepasst."""
@@ -3202,19 +3247,21 @@ def sign_png(text: str, path: Path, font_file: str) -> None:
     from PIL.PngImagePlugin import PngInfo
 
     size = 300
+    text = sign_rows(text, ImageFont.truetype(font_file, size))
     while size > 60:
         font = ImageFont.truetype(font_file, size)
-        l, t, r, b = font.getbbox(text)
+        l, t, r, b = _bbox(font, text)
         if r - l <= 1000:
             break
         size -= 10
     depth, glow, edge = max(size // 10, 6), max(size // 7, 10), max(size // 60, 2)
     pad = glow * 2 + depth
-    fw, fh = r - l, b - t
+    fw, fh = int(r - l), int(b - t)
+    rows = {"align": "center", "spacing": font.size * ROW_GAP} if "\n" in text else {}
     w, h = fw + 2 * pad, fh + 2 * pad
     x, y = pad - l, pad - t
     mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).text((x, y), text, font=font, fill=255, stroke_width=edge)
+    ImageDraw.Draw(mask).text((x, y), text, font=font, **rows, fill=255, stroke_width=edge)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     halo = Image.new("RGBA", (w, h), (*SIGN_FACE, 0))
     halo.putalpha(mask.filter(ImageFilter.GaussianBlur(glow)).point(lambda v: int(min(255, v * 1.6) * 0.7)))
@@ -3226,11 +3273,12 @@ def sign_png(text: str, path: Path, font_file: str) -> None:
         img.paste(layer, (int(d * 0.35), d), mask)
     del side
     dr = ImageDraw.Draw(img)
-    dr.text((x, y), text, font=font, fill=(*SIGN_FACE, 255), stroke_width=edge, stroke_fill=(*SIGN_EDGE, 255))
-    dr.text((x, y), text, font=font, fill=(255, 236, 120, 255))  # helle Mitte: wirkt beleuchtet
-    dr.text((x, y + max(size // 40, 2)), text, font=font, fill=(*SIGN_FACE, 255))
+    dr.text((x, y), text, font=font, **rows, fill=(*SIGN_FACE, 255), stroke_width=edge, stroke_fill=(*SIGN_EDGE, 255))
+    dr.text((x, y), text, font=font, **rows, fill=(255, 236, 120, 255))  # helle Mitte: wirkt beleuchtet
+    dr.text((x, y + max(size // 40, 2)), text, font=font, **rows, fill=(*SIGN_FACE, 255))
     info = PngInfo()
     info.add_text("inner", f"{pad - edge},{pad - edge},{pad + fw + edge},{pad + fh + edge}")
+    info.add_text("rows", str(1 + text.count("\n")))
     img.save(path, pnginfo=info)
 
 
@@ -3701,10 +3749,12 @@ def preview_words(lyr: dict) -> list[dict]:
     return sorted(flat + walls, key=lambda x: x["a"])
 
 
-def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], list[dict]]:
+def split_walls(base: str, walls: list[dict], lyr: dict, flat: list[dict] | None = None
+                ) -> tuple[list[dict], list[dict]]:
     """Für jedes Wand-Wort das Bild zu seinem Beginn ansehen: Wand gefunden -> bleibt an der Wand, sonst wird es ein
     flaches Wort der Textspur (Farbe nach Hintergrund wie dort). Betonte Wörter in Gruppen ("group", "rank", "need"):
-    je Gruppe die besten "need" Wörter mit Wand an die Wand, alle übrigen normal in die Textspur."""
+    je Gruppe die besten "need" Wörter mit Wand an die Wand, alle übrigen normal in die Textspur. ``flat``: Wörter, die
+    ohnehin in der Textspur stehen (für die Standzeit der Wand-Wörter)."""
     import numpy as np
     from PIL import Image
 
@@ -3718,19 +3768,32 @@ def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], li
                               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
         return np.frombuffer(raw, np.uint8).reshape(h_out, w_out, 3) if len(raw) == w_out * h_out * 3 else None
 
-    def has_wall(w, arr, td):
-        if arr is None or not font or not w.get("eligible", True):
-            return False
-        game = arr[lyr["box_y"]:lyr["box_y"] + lyr["box"], lyr["box_x"]:lyr["box_x"] + lyr["box"]]
+    # Textzeile (eine Reihe) und Fadenkreuz im Spielbild, kleine Auflösung: dort möglichst kein Wand-Wort
+    sc, mid, c, m = wall_text.SCALE, lyr["y_mid"] - lyr["box_y"], lyr["box"] / 2, lyr["box"] * 0.06
+    avoid = [(0, (mid - lyr["band"] * 0.25) / sc, lyr["box"] / sc, (mid + lyr["band"] * 0.25) / sc),
+             ((c - m) / sc, (c - m) / sc, (c + m) / sc, (c + m) / sc)]
+    spare = [*(flat or []), *walls]
+
+    def has_wall(w, td):
+        """Wie gut das Wort an seiner Wand wirkt: Buchstabenhöhe (px) und Standzeit; 0: keine passende Wand."""
+        if not font or not w.get("eligible", True):
+            return 0.0
         png = Path(td) / "w.png"
         word_png(w["txt"], png, w.get("j", 0), font, wall=True)
-        im = Image.open(png)
-        pl = wall_text.place_on_wall(wall_text._gray(game), game[::wall_text.SCALE, ::wall_text.SCALE],
-                                     wall_text.word_aspect(im), full=game)
-        if pl is not None:  # Lage im fertigen Bild merken (für wall_stay)
-            w["quad"] = [[float(x) * wall_text.SCALE + lyr["box_x"], float(y) * wall_text.SCALE + lyr["box_y"]]
-                         for x, y in pl["quad"]]
-        return pl is not None
+        w["scene"] = one_scene(w["a"], max(w["b"], min(w["a"] + WALL_STAY_S, lyr.get("total") or 0.0)),
+                               lyr.get("cuts") or [])[1]
+        with Image.open(png) as im:
+            w["path"] = wall_text.trace(base, w["a"], w["scene"], wall_text.word_aspect(im), lyr["box_y"], lyr["box"],
+                                        lyr["fps"], lyr["box_x"], avoid)
+            rows = int(im.info.get("rows", 1))
+        if w["path"] is None or not wall_stays(w, lyr):
+            w["path"] = None
+            return 0.0
+        q = w["path"]["quads"][0]
+        px = float((q[3, 1] - q[0, 1] + q[2, 1] - q[1, 1]) / 2) * wall_text.SCALE / rows
+        # Wörter, die länger stehen bleiben können, gehen vor (Rest als Text angenommen)
+        stay = wall_stay(w, [{k: x[k] for k in ("a", "b", "txt")} for x in spare if x is not w], lyr) - w["a"]
+        return min(px, WALL_ROW_PX) + WALL_STAY_PX * min(stay, WALL_STAY_S) if px >= WALL_ROW_MIN else 0.0
 
     def to_flat(w, arr, yellow=True):
         f = {k: w[k] for k in ("a", "b", "txt") if k in w}
@@ -3753,34 +3816,28 @@ def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], li
             if "group" in w:
                 groups.setdefault(w["group"], []).append(w)
                 continue
-            arr = frame(w)
-            if has_wall(w, arr, td):
+            if has_wall(w, td):
                 keep.append(w)
             else:
-                moved.append(to_flat(w, arr))
+                moved.append(to_flat(w, frame(w)))
         for g, ws in groups.items():
             ws = sorted(ws, key=lambda w: w["rank"])
             need = ws[0].get("need", 1)
-            frames = {}
-            chosen = []
-            for w in ws:
-                if len(chosen) >= need:
-                    break
-                frames[id(w)] = frame(w)
-                if has_wall(w, frames[id(w)], td):
-                    chosen.append(w)
-            fill = [w for w in ws if w not in chosen]  # jedes Wort wird gezeigt: ohne Wand normal in der Textspur
+            # das Wort, das an seiner Wand am besten zu lesen ist: größere Buchstaben schlagen einen besseren Rang erst
+            # ab WALL_RANK_PX Unterschied je Rang
+            size = [(has_wall(w, td), w) for w in ws]
+            good = sorted(((px - WALL_RANK_PX * w["rank"], w) for px, w in size if px),
+                          key=lambda x: -x[0])
+            chosen = [w for _, w in good[:need]]
+            fill = [w for w in ws if all(w is not c for c in chosen)]  # jedes Wort wird gezeigt: ohne Wand normal in der Textspur
             keep += chosen
             # gelb nur, wenn aus der Gruppe keins an die Wand kam, und dann nur das stärkste
-            moved += [to_flat(w, frames.get(id(w)) if id(w) in frames else frame(w),
-                              not chosen and w["rank"] == 0) for w in fill]
+            moved += [to_flat(w, frame(w), not chosen and w["rank"] == 0) for w in fill]
     # in der Textspur nie zwei Wörter gleichzeitig: jedes endet, wenn das nächste gezeigte beginnt; Wand-Wörter
     # bleiben an ihrer Wand, solange sie den Text nicht überdecken
     shown = sorted(keep + moved, key=lambda x: x["a"])
-    for w in keep:  # erst hier: beim Verschieben des Texts (relyric) ändert sich, in welcher Szene das Wort beginnt
-        w["scene"] = one_scene(w["a"], max(w["b"], min(w["a"] + WALL_STAY_S, lyr.get("total") or 0.0)),
-                               lyr.get("cuts") or [])[1]
-    stay = {id(w): wall_stay(w, [x for x in shown if x is not w], lyr) for w in keep}
+    every = sorted([*shown, *(flat or [])], key=lambda x: x["a"])
+    stay = {id(w): wall_stay(w, [x for x in every if x is not w], lyr) for w in keep}
     for x, y in zip(shown, shown[1:]):
         if x["b"] > y["a"]:
             x["b"] = max(y["a"], x["a"] + 0.15)
@@ -3799,7 +3856,7 @@ def apply_lyrics(base: str, lyr: dict, out: str, sh: float = 0.0, progress=None)
     flat = _shifted(lyr["flat"], sh, total)
     walls = _shifted(lyr["walls"], sh, total)
     # Wand-Wörter nur dort, wo zu Wortbeginn wirklich eine Wand im Bild ist; sonst in die normale Textspur
-    walls, moved = split_walls(base, walls, lyr)
+    walls, moved = split_walls(base, walls, lyr, flat)
     if moved:
         flat = sorted(flat + moved, key=lambda x: x["a"])
     # schnelle Zeilen im Text-Teil als kleine Untertitel (Vorbild), die übrigen Wörter wie bisher groß
