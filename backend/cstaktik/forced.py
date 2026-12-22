@@ -190,7 +190,7 @@ def _norm(w: str) -> str:
 # ganze Text über den ganzen Clip, und jedes Wort bezahlt für den Abstand zu dem, was die Erkennung sagt.
 PLACE_PER_S = 4.0     # Kosten je Sekunde Abstand zur bisherigen Zeit (Log-Einheiten)
 PLACE_FREE_S = 0.25   # so weit kostenlos (Streuung der Erkennung)
-PLACE_SKIP = 15.0     # Kosten, ein Wort auszulassen (nicht gesungen oder nicht zu hören): richtet sich dann nach den
+PLACE_SKIP = 20.0     # Kosten, ein Wort auszulassen (nicht gesungen oder nicht zu hören): richtet sich dann nach den
                       # Nachbarn, statt alle folgenden mitzuziehen
 PLACE_HEARD = 1.0     # Whisper hörte dasselbe Wort an anderer Stelle: dort nur diese Kosten ...
 PLACE_HEARD_S = 0.15  # ... so nah daran

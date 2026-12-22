@@ -166,6 +166,19 @@ def _ssd(tpl: np.ndarray, cur: np.ndarray, cx: int, cy: int, R: int) -> np.ndarr
     return ((np.lib.stride_tricks.sliding_window_view(reg, tpl.shape) - tpl) ** 2).mean(axis=(2, 3))
 
 
+def _ssd_all(tpl: np.ndarray, cur: np.ndarray, cx: np.ndarray, cy: np.ndarray, R: int) -> np.ndarray:
+    """Wie ``_ssd`` für viele Punkte auf einmal (n x (2R+1) x (2R+1)), rund viermal so schnell: (a-b)² = a² - 2ab + b².
+    Alle Suchbereiche müssen im Bild liegen."""
+    n, s, D = len(tpl), tpl.shape[1], 2 * R + 1
+    c = cur - 120.0  # kleinere Zahlen: genauer in float32
+    t = (tpl - 120.0).reshape(n, -1, 1).astype(np.float32)
+    win = np.lib.stride_tricks.sliding_window_view(c, (s, s))
+    r = s // 2
+    w = np.stack([win[y - R - r:y + R - r + 1, x - R - r:x + R - r + 1] for x, y in zip(cx, cy)]
+                 ).reshape(n, D * D, -1).astype(np.float32)
+    return ((np.einsum("nij,nij->ni", w, w) - 2.0 * (w @ t)[..., 0] + (t ** 2).sum(axis=1)) / (s * s)).reshape(n, D, D)
+
+
 def _subpixel(d: np.ndarray, i: int, j: int) -> tuple[float, float]:
     """Lage des Minimums zwischen den Pixeln (Parabel je Achse durch Minimum und Nachbarn), je -0,5..0,5."""
     def p(a, b, c):
@@ -245,21 +258,19 @@ def _match_all(st: dict, cur: np.ndarray, pts: np.ndarray, base: np.ndarray) -> 
     """Jeden Punkt um ``pts + base`` suchen. Nicht gefundene Punkte: an der vermuteten Stelle (pts + base)."""
     h, w = cur.shape
     new = (pts + base).astype(np.float64)
-    ok = np.ones(len(pts), bool)
-    for k, (x, y) in enumerate(pts):
-        cx, cy = int(round(x + base[0])), int(round(y + base[1]))
-        d = _ssd(st["tpl"][k], cur, cx, cy, SEARCH) if st["tpl"][k].std() >= 2 else None
-        if d is None:
-            ok[k] = False
-            continue
+    ok = np.zeros(len(pts), bool)
+    c, m = np.rint(pts + base).astype(int), SEARCH + PATCH
+    use = np.nonzero((c[:, 0] >= m) & (c[:, 0] < w - m) & (c[:, 1] >= m) & (c[:, 1] < h - m) &
+                     (st["tpl"].std(axis=(1, 2)) >= 2))[0]  # Suchbereich im Bild, Block mit Struktur
+    if not len(use):
+        return new.astype(np.float32), ok
+    for k, d in zip(use, _ssd_all(st["tpl"][use], cur, c[use, 0], c[use, 1], SEARCH)):
         i, j = np.unravel_index(int(np.argmin(d)), d.shape)
         if d[i, j] > MATCH_MAX:  # verdeckt, zu stark verändert: Punkt fällt weg
-            ok[k] = False
             continue
         sx, sy = _subpixel(d, i, j)
-        new[k] = (cx + j - SEARCH + sx + st["off"][k][0], cy + i - SEARCH + sy + st["off"][k][1])
-        if not (PATCH <= new[k][0] < w - PATCH and PATCH <= new[k][1] < h - PATCH):
-            ok[k] = False
+        new[k] = (c[k, 0] + j - SEARCH + sx + st["off"][k][0], c[k, 1] + i - SEARCH + sy + st["off"][k][1])
+        ok[k] = PATCH <= new[k][0] < w - PATCH and PATCH <= new[k][1] < h - PATCH
     return new.astype(np.float32), ok
 
 
