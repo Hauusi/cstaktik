@@ -75,7 +75,7 @@
       </div>
       <span class="lb" id="lst">Stil</span>
       <div class="seg" role="radiogroup" aria-labelledby="lst">
-        <label><input type="radio" name="style" value="hart" checked><i></i><b>Hart</b><span>nach dem Drop: Treffer-Puls und Tempo-Schub bei jedem Kill</span></label>
+        <label><input type="radio" name="style" value="hart" checked><i></i><b>Hart</b><span>nach dem Drop: Treffer-Puls und Tempo-Kurve bei jedem Kill</span></label>
         <label><input type="radio" name="style" value="clean"><i></i><b>Clean</b><span>nur Schnitte auf dem Beat, ohne Effekte am Kill</span></label>
       </div>
       <small>Song-Abschnitt: Nach dem Drop läuft eine feste Zahl Takte (meist 8, etwa 16 s), die Kills teilen sich diese Zeit. Bei sehr vielen Kills fallen die schwächsten weg (unter etwa 1 s je Kill sieht man nichts mehr), bei wenigen wird der Abschnitt kürzer. Braucht mind. 3 Kill-Momente, sonst wie „Alle Kills“.</small>
@@ -129,7 +129,8 @@
   · <b>Treffer-Puls (Stil „Hart“):</b> Nach dem Drop springt das Bild auf jedem Kill-Schuss kurz näher, mit einem Helligkeits- und Farbversatz-Schlag. Nach 0,25 s ist alles vorbei, das Bild wackelt nicht. Vor dem Drop bleibt es ruhig, damit der Drop heraussticht.<br>
   · <b>Start am Drop:</b> Wer in den ersten Sekunden nichts Packendes sieht, wischt weiter. In einer Studie mit Blickmessung wurden Videos seltener abgebrochen, wenn früh starke Gefühle wie Freude oder Überraschung kamen (Teixeira, Wedel &amp; Pieters 2012, Journal of Marketing Research). Lässt du den Musikstart leer, sucht das Tool deshalb den Drop und legt den ersten Kill darauf.<br>
   · <b>Steigerung zum Höhepunkt:</b> Die Abstände zwischen den Kills werden eher kürzer, bei mehreren Clips kommt der mit den meisten Kills zuletzt. Erinnert wird vor allem der stärkste Moment und das Ende (Kahneman u. a. 1993).<br>
-  · <b>Tempo-Schub (Stil „Hart“):</b> Der Kill läuft in echtem Tempo, kurz danach beschleunigt die Szene bis zum Schnitt (bis 1,8-fach, nur echte Bilder, keine Zeitlupe), und der Schnitt zur nächsten Szene liegt mitten in der Bewegung. Schnitte während einer Bewegung bemerken Zuschauer am wenigsten (<a href="https://doi.org/10.16910/jemr.2.2.6">Smith &amp; Henderson 2008</a>), das Video wirkt wie aus einem Fluss.<br>
+  · <b>Tempo-Kurve (Stil „Hart“):</b> Nach dem Drop läuft jede Szene schnell auf den Kill zu (bis 2,2-fach), der Schuss selbst in echtem Tempo, der Treffer kurz in halbem Tempo (höchstens 0,35 s), danach zieht das Bild bis zum Schnitt an (bis 1,8-fach). So gemessen an zwei viel gelikten CS2-Edits. Nur echte Bilder; hat die Aufnahme zu wenige davon, entfällt die Zeitlupe. Der Kill-Schuss bleibt auf dem Beat. Schnitte während einer Bewegung bemerken Zuschauer am wenigsten (<a href="https://doi.org/10.16910/jemr.2.2.6">Smith &amp; Henderson 2008</a>).<br>
+  · <b>Farbe im Text-Teil:</b> Vor dem Drop ist die Welt fast grau, kräftige Farben wie Waffen-Skins, Messer und Himmel leuchten weiter. Ab dem Drop volle Farbe.<br>
   · <b>Ende auf dem Taktanfang:</b> Die Szene läuft nach dem letzten Kill in Zeitlupe weiter (kein Standbild), und das Video endet auf einem Taktanfang. Musik, die mitten im Takt abbricht, wirkt unfertig, ein Ende auf dem Taktanfang wirkt geschlossen (Huron 2006, Sweet Anticipation).<br>
   · <b>60 Bilder pro Sekunde:</b> Zeitlupe und Schwenks bleiben flüssig.<br>
   · <b>Schüsse auf dem Beat:</b> Das Tool erkennt die Schüsse im Spielton und verbiegt die Zeit so, dass jeder Schuss auf einem Achtelschlag landet, der Kill auf dem Schlag. Gleichzeitige Reize aus Bild und Ton verschmelzen im Kopf zu einem Ereignis, wenn sie nur wenige Dutzend Millisekunden auseinanderliegen (<a href="https://doi.org/10.3758/APP.72.4.871">Vroomen &amp; Keetels 2010</a>).<br>
@@ -146,7 +147,7 @@
   {% if j.drop %}<div class="st">Aufbau: Text-Teil (schwarz-weiß) bis Sekunde {{ j.drop|string|replace(".", ",") }}, dann Drop und Kills in Farbe, nur noch betonte Wörter.</div>{% endif %}
   {% if j.story %}<div class="st">Spannungskurve: {{ j.story }}.</div>{% endif %}
   {% if j.song_found %}<div class="st">Song: {{ j.song_found }}.</div>{% endif %}
-  {% if j.music and j.style %}<div class="st">Stil: {{ "Clean" if j.style == "clean" else "Hart" }}{% if j.style != "clean" and j.pushed is not none %} · Tempo-Schub in {{ j.pushed }} {{ "Stück" if j.pushed == 1 else "Stücken" }}{% endif %}.</div>{% endif %}
+  {% if j.music and j.style %}<div class="st">Stil: {{ "Clean" if j.style == "clean" else "Hart" }}{% if j.style != "clean" and j.pushed is not none %} · Tempo-Kurve in {{ j.pushed }} {{ "Stück" if j.pushed == 1 else "Stücken" }}{% endif %}.</div>{% endif %}
   {% if j.music and j.music_auto %}<div class="st">Musik ab Sekunde {{ j.music_used|string|replace(".", ",") }}: Drop automatisch gefunden, der erste Kill liegt etwa darauf.</div>
   {% elif j.music and j.music_found %}<div class="st">Musik: {{ j.music_found }}. Anderer Start: Sekunde bei „Musik ab“ eintragen.</div>
   {% elif j.music and j.music_start_note %}<div class="st">Musik ab Anfang der Datei (Songtext/Song angegeben). Anderer Start: Sekunde bei „Musik ab“ eintragen.</div>

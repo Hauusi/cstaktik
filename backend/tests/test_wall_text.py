@@ -333,3 +333,17 @@ def test_place_on_wall_avoids_text_line():
     q, _ = wt.wall_quad({"mask": mask}, size, 3.0, [band])
     assert free[:, 1].min() < band[3] and free[:, 1].max() > band[1]  # ohne Vorgabe: mitten in der Textzeile
     assert q[:, 1].min() >= band[3] or q[:, 1].max() <= band[1]
+
+
+def test_wall_place_stays_in_picture_when_camera_moves():
+    """Kamera dreht nach rechts, die Wand läuft nach links: das Wort muss so weit rechts sitzen, dass es ganz im Bild
+    bleibt (Nutzer-Clip 2026-12-22: halbe Wörter am Bildrand)."""
+    size, n = 270, 270 // wt.CELL
+    m = np.zeros((n, n), bool)
+    m[int(n * 0.2):int(n * 0.6), :] = True  # breite Wand
+    reg = {"mask": m, "vx": None}
+    moves = [np.array([[1, 0, -dx], [0, 1, 0], [0, 0, 1]], float) for dx in (20, 45, 70)]
+    before = wt.wall_quad(reg, size, 3.0)[0]
+    after = wt.wall_quad(reg, size, 3.0, None, moves)[0]
+    assert wt.seen_worst(before, moves, size) < wt.FULL_SHARE
+    assert wt.seen_worst(after, moves, size) >= wt.FULL_SHARE

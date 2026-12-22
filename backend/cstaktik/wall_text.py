@@ -441,8 +441,10 @@ def camera_move(prev: np.ndarray, cur: np.ndarray) -> tuple[float, np.ndarray] |
 class Follow:
     """Ein Wort an einer Wand, Bild für Bild (Koordinaten der kleinen Auflösung). ``wall`` False: keine Wand."""
 
-    def __init__(self, g: np.ndarray, game: np.ndarray, aspect: float, fps: float, avoid: list | None = None):
-        pl = place_on_wall(g, game[::SCALE, ::SCALE], aspect, full=game, **({"avoid": avoid} if avoid else {}))
+    def __init__(self, g: np.ndarray, game: np.ndarray, aspect: float, fps: float, avoid: list | None = None,
+                 moves: list | None = None):
+        pl = place_on_wall(g, game[::SCALE, ::SCALE], aspect, full=game, **({"avoid": avoid} if avoid else {}),
+                           **({"moves": moves} if moves else {}))
         self.wall, self.fps, self.miss = pl is not None, fps, 0
         if pl:
             self.quad0 = self.q = pl["quad"]
@@ -499,17 +501,30 @@ def shown_share(q: np.ndarray, size: int) -> float:
     return float(max(w, 0) * max(h, 0) / max((x1 - x0) * (y1 - y0), 1e-6))
 
 
+FULL_SHARE = 0.97  # so viel vom Wort im Spielbild gilt als ganz zu sehen
+EDGE_COST = 0.1    # Platz an der Wand, an dem das Wort aus dem Bild läuft, während es noch gesungen wird
+
+
+def seen_worst(q: np.ndarray, moves: list, size: int) -> float:
+    """Kleinster sichtbarer Anteil eines Worts, das im ersten Bild bei ``q`` liegt, wenn sich die Wand wie ``moves``
+    (Abbildungen ab dem ersten Bild) bewegt."""
+    return min((shown_share(apply_h(h, q), size) for h in moves), default=1.0)
+
+
 def trace(src: str, a: float, b: float, aspect: float, box_y: int, box: int, fps: int, box_x: int = 0,
-          avoid: list | None = None) -> dict | None:
+          avoid: list | None = None, full: float | None = None) -> dict | None:
     """Wand für ein Wort im ersten Bild ab ``a`` suchen und bis ``b`` verfolgen. Rückgabe {"n0": erstes Bild, "quads":
     Lage je Bild (kleine Auflösung)} oder None ohne Wand. Auswahl und Einblendung nutzen dieselbe Bahn: vorher prüfte
-    die Auswahl ein zwei Bilder späteres Bild und die Einblendung fand eine andere Wand (Wort lag unter dem Text)."""
+    die Auswahl ein zwei Bilder späteres Bild und die Einblendung fand eine andere Wand (Wort lag unter dem Text).
+    ``full``: bis dahin (Zeit im Video) soll das Wort ganz im Bild sein. Schiebt die Kamera es vorher hinaus, wird mit
+    der jetzt bekannten Bewegung der Wand ein Platz gesucht, an dem es ganz zu sehen bleibt (Nutzer-Clip 2026-12-22:
+    3 von 6 Wand-Wörtern am Bildrand abgeschnitten)."""
     n0 = int(np.ceil(a * fps - 1e-6))
     n = max(int(np.ceil(b * fps - 1e-6)) - n0, 1)
     dec = subprocess.Popen(["ffmpeg", "-v", "error", *(["-ss", f"{(n0 - 0.5) / fps:.5f}"] if n0 else []), "-i", src,
                             "-frames:v", str(n), "-vf", f"crop={box}:{box}:{box_x}:{box_y}", "-f", "rawvideo",
                             "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    fo, prev, quads = None, None, []
+    fo, prev, quads, first, grays = None, None, [], None, []
     try:
         for _ in range(n):
             raw = dec.stdout.read(box * box * 3)
@@ -522,14 +537,31 @@ def trace(src: str, a: float, b: float, aspect: float, box_y: int, box: int, fps
                 if not fo.wall:
                     return None
                 quads.append(fo.q)
+                first = game
             else:
                 quads.append(fo.step(prev, g))
             prev = g
+            grays.append(g)
     finally:
         dec.kill()
         dec.stdout.close()
         dec.wait()
-    return {"n0": n0, "quads": quads} if quads else None
+    if not quads:
+        return None
+    size = box // SCALE
+    k = min(int(np.ceil((full - a) * fps)), len(quads)) if full is not None else 0
+
+    def worst(qs):
+        return min((shown_share(q, size) for q in qs[:k]), default=1.0)
+
+    if k > 1 and worst(quads) < FULL_SHARE:
+        moves = [h for h in (homography(quads[0], q) for q in [*quads[1:k:3], quads[k - 1]]) if h is not None]
+        fo = Follow(grays[0], first, aspect, fps, avoid, moves)
+        if fo.wall and np.abs(fo.q - quads[0]).max() > 1.0:
+            other = [fo.q] + [fo.step(p, g) for p, g in zip(grays, grays[1:])]
+            if worst(other) > worst(quads) + 0.02:
+                quads = other
+    return {"n0": n0, "quads": quads}
 
 
 def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int, flat_y: int,
@@ -681,11 +713,13 @@ def _fit_line(x: np.ndarray, y: np.ndarray) -> tuple[float, float] | None:
 AVOID_COST = 0.5  # ein Platz unter der Textzeile oder am Fadenkreuz zählt nur so viel seiner Fläche
 
 
-def wall_quad(reg: dict, size: int, aspect: float, avoid: list | None = None) -> tuple[np.ndarray, float] | None:
+def wall_quad(reg: dict, size: int, aspect: float, avoid: list | None = None,
+              moves: list | None = None) -> tuple[np.ndarray, float] | None:
     """Wort-Viereck in einer Fläche: Ober- und Unterkante der Fläche je Spalte messen, als Geraden anpassen. Beide
     Geraden laufen zum selben Fluchtpunkt auf dem Horizont; das Wort liegt zwischen ihnen und hat deren Neigung.
     ``avoid``: Rechtecke (x0, y0, x1, y1), die möglichst frei bleiben (Textzeile, Fadenkreuz): dort muss das Wort
-    weg, sobald der Text weiterläuft. Rückgabe: Viereck (links oben, rechts oben, rechts unten, links unten) und
+    weg, sobald der Text weiterläuft. ``moves``: Bewegung der Wand in den nächsten Bildern; Plätze, an denen das Wort
+    dabei aus dem Bild läuft, nur wenn es keinen anderen gibt. Rückgabe: Viereck (links oben, rechts oben, rechts unten, links unten) und
     Fläche des Worts (mit Abzug)."""
     m = reg["mask"]
     n = m.shape[0]
@@ -799,6 +833,12 @@ def wall_quad(reg: dict, size: int, aspect: float, avoid: list | None = None) ->
                     area *= AVOID_COST
                 if best is not None and area <= best[1]:
                     continue
+                if moves:
+                    share = seen_worst(q, moves, size)
+                    if share < FULL_SHARE:
+                        area *= EDGE_COST * max(share, 0.01)
+                        if best is not None and area <= best[1]:
+                            continue
                 # Viereck muss in der Fläche liegen (mind. 85 % der Zellen unter dem Wort gehören dazu)
                 yy, xx = np.mgrid[0:n, 0:n]
                 cx, cy = (xx + 0.5) * CELL, (yy + 0.5) * CELL
@@ -806,7 +846,7 @@ def wall_quad(reg: dict, size: int, aspect: float, avoid: list | None = None) ->
                 if inside.sum() < 3 or m[inside].mean() < 0.85:
                     continue
                 best = (q, area)
-        if best is not None and not avoid:
+        if best is not None and not avoid and not moves:
             break
     return best
 
@@ -843,7 +883,7 @@ def on_plane(d: np.ndarray, reg: dict, pts: np.ndarray) -> np.ndarray:
 
 
 def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarray | None = None,
-                  avoid: list | None = None) -> dict | None:
+                  avoid: list | None = None, moves: list | None = None) -> dict | None:
     """Größte passende Wandfläche suchen und das Wort darauf legen; Punkte rundherum für die Verfolgung.
     ``full``: Spielbild in voller Auflösung; damit werden Wände über die Tiefenkarte gefunden (sonst über Farbe)."""
     size = g.shape[0]
@@ -851,7 +891,7 @@ def place_on_wall(g: np.ndarray, rgb: np.ndarray, aspect: float, full: np.ndarra
     d = depth_map(full, size) if full is not None else None
     regs = depth_regions(d, rgb) if d is not None else wall_regions(rgb, g)
     for reg in regs:
-        r = wall_quad(reg, size, aspect, avoid)
+        r = wall_quad(reg, size, aspect, avoid, moves)
         if r is not None:
             cands.append((r[1], r[0], reg))
     if not cands:

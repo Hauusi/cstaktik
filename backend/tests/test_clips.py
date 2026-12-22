@@ -257,7 +257,7 @@ def test_style_from_form(monkeypatch):
         c.post("/clips", files={"video": ("a.mp4", b"x" * 10, "video/mp4"), "music": ("m.mp3", b"y", "audio/mpeg")},
                data={"style": st}, headers=O, follow_redirects=False)
     assert calls == ["clean", "hart", "hart"]
-    assert "Tempo-Schub in 2 Stücken" in c.get("/clips").text
+    assert "Tempo-Kurve in 2 Stücken" in c.get("/clips").text
     for x in clips.jobs("Hausi"):
         c.post(f"/clips/{x['id']}/delete", headers=O)
 

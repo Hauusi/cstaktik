@@ -1472,53 +1472,175 @@ def plan_clean(kills: list[dict], beat_times: list[float], shot_times: dict | No
             "marks": [dict(mk, o0=mk["shot"], out=1.0, kind="hit") for sg in segs for mk in sg["kills"]]}
 
 
-PUSH_V = 1.8       # Tempo-Schub nach dem Kill: so schnell höchstens (nur echte Bilder, keine Zeitlupe/Zwischenbilder)
-PUSH_HOLD = 0.3    # so lange nach dem letzten Kill-Schuss des Stücks läuft es noch in echtem Tempo (Treffer sichtbar)
-PUSH_RAMP = 0.12   # in dieser Zeit (im fertigen Video) steigt das Tempo von 1 auf den Schub
-PUSH_MIN = 1.15    # weniger lohnt nicht (zu wenig Material im Clip): Stück bleibt in echtem Tempo
-PUSH_MIN_OUT = 0.25  # so viel Zeit muss nach dem Halten bis zum Schnitt bleiben
+# Tempo-Kurve je Kill-Stück nach dem Drop. Gemessen an den zwei Vorbildern des Nutzers (2026-12-22, Bildänderung je
+# Bild, bezogen auf den Median des Stücks): B beginnt mit 3,4x, fällt nach dem Treffer auf 0,6x und zieht zum Schnitt
+# auf 1,5x an; A beginnt mit 22x und steht danach fast (0,7x); in A fallen vier AK-Schüsse in 0,13 s (Spiel: 0,3 s),
+# also gut 2x. Unser Stück lief vorher gleichmäßig (0,6-1,4x ohne Muster). Der Kill-Schuss bleibt auf dem Beat.
+TEMPO_IN_V = 2.2       # so schnell läuft das Bild in das Stück hinein (höchstens; nur ungezeigtes Material)
+TEMPO_IN_RAMP = 0.15   # in dieser Zeit (im fertigen Video) bremst es auf echtes Tempo
+TEMPO_PRE = 0.06       # so lange vor dem ersten Schuss der Salve läuft es wieder in echtem Tempo (Bild und Ton gleich)
+TEMPO_HIT = 0.05       # nach dem Kill-Schuss noch echtes Tempo (Mündungsfeuer), dann bremst das Bild
+TEMPO_DIP = 0.07       # in dieser Zeit auf die Zeitlupe
+TEMPO_SLOW_V = 0.5     # Zeitlupe am Treffer; bei 60 echten Bildern/s bleiben 30 (wie die Vorbilder), sonst schneller
+TEMPO_SLOW_S = (0.35, 0.28, 0.2, 0.12)  # so lange (höchstens; kürzer, wenn das Stück bald endet)
+TEMPO_SLOW_FPS = 30    # so viele echte Bilder je Sekunde muss die Zeitlupe behalten (sonst ruckelt sie)
+TEMPO_OUT_V = 1.8      # danach zieht das Bild bis zum Schnitt an
+TEMPO_OUT_RAMP = 0.15
+TEMPO_OUT_MIN = 0.15   # so lange muss es nach dem Anziehen bis zum Schnitt noch laufen
+TEMPO_MIN = 1.15       # weniger Schub lohnt nicht
+TEMPO_SOUND_S = 0.3    # so lange nach dem letzten Kill-Schuss des Stücks bleibt der Spielton (Schuss mit Nachhall)
+TEMPO_KILL_GAP = 0.35  # so weit bleibt zusätzlich gezeigtes Material von einem Kill weg, der nicht im Video ist
+SALVO_GAP = 0.22       # Schüsse mit höchstens diesem Abstand gehören zur Salve des Kills
 
 
-def plan_push(segs: list[dict], t_drop: float | None, durs: dict) -> int:
-    """Tempo-Schub nach dem Drop: nach dem letzten Kill eines Stücks (+ PUSH_HOLD) beschleunigt das Bild bis zum
-    Schnitt, statt nach dem Kill in echtem Tempo auszulaufen. Das Stück bleibt genau gleich lang (Schnitte und
-    Kill-Schüsse bleiben auf dem Beat), es zeigt nur mehr Bewegung in derselben Zeit und läuft schnell in den
-    Wisch-Übergang. Nur so viel Schub, wie Material im Clip ist, ohne eine Stelle zu zeigen, die ein späteres Stück
-    desselben Clips zeigt. Setzt ``push`` = (hold, v) am Stück; gibt die Zahl der Stücke mit Schub zurück."""
-    n = 0
-    for i, sg in enumerate(segs):
-        sg.pop("push", None)
-        ks = [mk["shot"] - sg["o0"] for mk in sg.get("kills") or [] if mk.get("shot") is not None]
-        if not ks or (t_drop is not None and sg["o0"] < t_drop - 0.01) or sg.get("run"):
-            continue
-        h = max(ks) + PUSH_HOLD
-        lq = sg["out"] - h
-        if lq < PUSH_MIN_OUT:
-            continue
-        src = sg.get("src")
-        later = [x["ss"] for x in segs if x.get("src") == src and x["ss"] > sg["ss"] + 1e-6]
-        avail = min([durs.get(src, 1e9) - 0.05] + later) - (sg["ss"] + h)
-        r = min(PUSH_RAMP, lq)
-        v = (avail - r / 2) / (r / 2 + lq - r) if lq > r else 1.0
-        v = min(PUSH_V, v)
-        if v < PUSH_MIN:
-            continue
-        sg["push"] = (round(h, 3), round(v, 3))
-        n += 1
+def real_fps(src: str) -> float:
+    """Echte Bilder je Sekunde, soweit sich das Bild bewegt: doppelte Bilder (Aufnahme mit weniger Bildern als die
+    Datei hat) zählen nicht. Bestimmt, wie langsam die Zeitlupe sein darf. Zu wenig Bewegung zum Messen: 30."""
+    import numpy as np
+
+    raw = _run(["ffmpeg", "-v", "error", "-i", src, "-vf", f"fps={OUT_FPS},scale=160:90,format=gray", "-f", "rawvideo",
+                "-"])
+    fr = np.frombuffer(raw, np.uint8).reshape(-1, 90, 160).astype(np.int16)
+    if len(fr) < 12:
+        return 30.0
+    d = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2))
+    pad = np.pad(d, 4, mode="edge")
+    near = np.percentile(np.lib.stride_tricks.sliding_window_view(pad, 9), 75, axis=1)
+    move = near > 1.0
+    if move.sum() < 20:
+        return 30.0
+    return float(OUT_FPS * (1 - (d[move] < 0.2 * near[move]).mean()))
+
+
+def tempo_used(knots: list[tuple[float, float]], a: float = 0.0, b: float | None = None) -> float:
+    """Sekunden im Clip, die eine Tempo-Kurve [(Zeit im Stück, Tempo), ...] von ``a`` bis ``b`` verbraucht."""
+    b = knots[-1][0] if b is None else b
+    n = 0.0
+    for (t0, v0), (t1, v1) in zip(knots, knots[1:]):
+        x, y = max(t0, a), min(t1, b)
+        if y > x:
+            k = (v1 - v0) / max(t1 - t0, 1e-9)
+            n += (y - x) * (v0 + k * ((x + y) / 2 - t0))
     return n
 
 
-def push_pts(h: float, v: float, out: float) -> tuple[str, float]:
-    """setpts-Ausdruck (Quellzeit -> Videozeit) für den Tempo-Schub und die nötige Quell-Länge. Bis ``h`` echtes
-    Tempo, dann steigt es in PUSH_RAMP linear auf ``v`` und bleibt dort bis zum Ende (``out``)."""
-    r = min(PUSH_RAMP, out - h)
-    k = (v - 1) / r
-    sr = r * (1 + v) / 2  # Quellzeit während des Anstiegs
+def tempo_lead(first: float, free: float) -> list[tuple[float, float]]:
+    """Kurve vom Stückbeginn bis zum ersten Schuss: schnell hinein, vor dem Schuss echtes Tempo. ``free``: so viel
+    ungezeigtes Material liegt davor. Ohne Platz oder Material: echtes Tempo."""
+    t2 = first - TEMPO_PRE
+    if t2 < 0.12 or free <= 0:
+        return [(0.0, 1.0)]
+    r = min(TEMPO_IN_RAMP, t2)
+    v = min(TEMPO_IN_V, 1 + free / (t2 - r / 2))
+    if v < TEMPO_MIN:
+        return [(0.0, 1.0)]
+    return ([(0.0, v)] if t2 - r < 1e-6 else [(0.0, v), (t2 - r, v)]) + [(t2, 1.0)]
+
+
+def tempo_tail(last: float, out: float, avail: float, slow: float, exact: bool = False) -> list[tuple[float, float]]:
+    """Kurve vom letzten Kill-Schuss bis zum Schnitt: Zeitlupe am Treffer, dann anziehen. ``avail``: so viel Material
+    gibt es ab dem Schuss. ``exact``: das nächste Stück läuft nahtlos weiter, dann muss es genau aufgehen."""
+    h = last + TEMPO_HIT
+    room = avail - TEMPO_HIT
+    for s in (TEMPO_SLOW_S if slow < 0.95 else ()):
+        e1, e2, e3 = h + TEMPO_DIP, h + TEMPO_DIP + s, h + TEMPO_DIP + s + TEMPO_OUT_RAMP
+        if out - e3 < TEMPO_OUT_MIN:
+            continue
+        fix = TEMPO_DIP * (1 + slow) / 2 + s * slow + TEMPO_OUT_RAMP * slow / 2
+        v = (room - fix) / (TEMPO_OUT_RAMP / 2 + out - e3)
+        if v < 1.0 or (exact and v > TEMPO_OUT_V):
+            continue
+        v = min(v, TEMPO_OUT_V)
+        return [(h, 1.0), (e1, slow), (e2, slow), (e3, v), (out, v)]
+    # keine Zeitlupe möglich (zu wenig echte Bilder oder Platz): nur anziehen wie bisher
+    h = last + 0.3
+    if not exact and out - h >= 0.25:
+        r = min(0.12, out - h)
+        v = min(TEMPO_OUT_V, (avail - 0.3 - r / 2) / (out - h - r / 2))
+        if v >= TEMPO_MIN:
+            return [(h, 1.0), (h + r, v), (out, v)]
+    return [(out, 1.0)]
+
+
+def plan_tempo(segs: list[dict], t_drop: float | None, durs: dict, shot_times: dict | None = None,
+               kills: list[dict] | None = None, fps: dict | None = None) -> int:
+    """Tempo-Kurve für die Kill-Stücke nach dem Drop: schnell hinein, echtes Tempo am Schuss, kurze Zeitlupe am
+    Treffer, schnell zum Schnitt. Stücklänge und Kill-Schüsse (auf dem Beat) bleiben genau gleich. Jede Clip-Stelle
+    kommt weiter höchstens einmal vor: das Material vor und nach einem Stück wird nur genutzt, wenn kein anderes Stück
+    es zeigt (Lücke zwischen zwei Stücken geteilt) und kein weggelassener Kill darin liegt. Setzt ``tempo`` =
+    {"ss": Start im Clip, "knots": Kurve} am Stück; gibt die Zahl der Stücke zurück."""
+    by_src: dict = {}
+    for sg in segs:
+        sg.pop("tempo", None)
+        by_src.setdefault(sg.get("src"), []).append(sg)
+    n = 0
+    for src, row in by_src.items():
+        row.sort(key=lambda x: x["ss"])
+        shown = [(x["ss"], x["ss"] + x["out"]) for x in row]
+        other = sorted(k["t"] for k in (kills or []) if k.get("src") == src
+                       and not any(a - 1e-6 <= k["t"] <= b + 1e-6 for a, b in shown))
+        slow = max(TEMPO_SLOW_V, TEMPO_SLOW_FPS / max((fps or {}).get(src, 60.0), 1.0))
+        plan = []
+        for sg in row:
+            ks = sorted(mk["shot"] - sg["o0"] for mk in sg.get("kills") or [] if mk.get("shot") is not None)
+            ok = bool(ks) and not sg.get("run") and (t_drop is None or sg["o0"] >= t_drop - 0.01)
+            first = ks[0] if ok else 0.0
+            if ok:  # Salve vor dem Kill-Schuss: ab ihrem ersten Schuss echtes Tempo
+                for x in sorted((x - sg["ss"] for x in (shot_times or {}).get(src, [])), reverse=True):
+                    if x < first - 1e-3 and first - x <= SALVO_GAP:
+                        first = x
+            plan.append((ok, first, ks[-1] if ok else 0.0))
+        for i, (sg, (ok, first, last)) in enumerate(zip(row, plan)):
+            if not ok:
+                continue
+            L, a, b = sg["out"], *shown[i]
+            lo = shown[i - 1][1] if i else 0.0
+            hi = shown[i + 1][0] if i + 1 < len(row) else durs.get(src, 1e9) - 0.05
+            lo = max([lo] + [k + TEMPO_KILL_GAP for k in other if k <= a])
+            hi = min([hi] + [k - TEMPO_KILL_GAP - 0.3 for k in other if k >= b])
+            before, after = max(a - lo, 0.0), max(hi - b, 0.0)
+            # Lücke zu einem Nachbarn, der selbst Material braucht: höchstens die Hälfte
+            if i and plan[i - 1][0]:
+                before /= 2
+            if i + 1 < len(row) and plan[i + 1][0]:
+                after /= 2
+            exact = i + 1 < len(row) and shown[i + 1][0] - b < 0.05
+            head = tempo_lead(first, before)
+            tail = tempo_tail(last, L, L - last + after, slow, exact)
+            knots = head + tail
+            if all(abs(v - 1) < 1e-6 for _, v in knots):
+                continue
+            if knots[-1][0] < L - 1e-9:
+                knots.append((L, knots[-1][1]))
+            extra = tempo_used(head + [(max(first, head[-1][0]), 1.0)]) - max(first, head[-1][0])
+            # Ende des Spieltons: danach passt er nicht mehr zum Bild. Wird nach dem Kill weitergeschossen, schon vor
+            # dem nächsten Schuss (er käme in der Zeitlupe später im Bild als im Ton)
+            quiet = last + TEMPO_SOUND_S
+            if min(v for _, v in knots) < 1:
+                more = [x - sg["ss"] for x in (shot_times or {}).get(src, [])]
+                quiet = min([quiet] + [x - 0.03 for x in more if last + TEMPO_HIT + 0.03 < x < quiet])
+            sg["tempo"] = {"ss": round(a - extra, 4), "knots": [(round(t, 4), round(v, 4)) for t, v in knots],
+                           "quiet": round(quiet, 3), "fade": 0.12 if quiet > last + TEMPO_SOUND_S - 1e-6 else 0.03}
+            n += 1
+    return n
+
+
+def tempo_pts(knots: list[tuple[float, float]]) -> tuple[str, float]:
+    """setpts-Ausdruck (Quellzeit -> Videozeit) für eine Tempo-Kurve und die nötige Quell-Länge. Jede Rampe in kurzen
+    Geraden (höchstens 0,02 s), als Summe statt verschachtelter Bedingungen."""
+    ts = [knots[0][0]]
+    for (t0, _), (t1, _) in zip(knots, knots[1:]):
+        k = max(1, int((t1 - t0) / 0.02 + 0.999)) if t1 - t0 <= 0.3 else 1
+        ts += [t0 + (t1 - t0) * (j + 1) / k for j in range(k)]
+    # lange Rampen gibt es nicht; lange Stücke mit gleichem Tempo brauchen keine Zwischenpunkte
+    xs = [tempo_used(knots, knots[0][0], t) for t in ts]
+    sl = [(t1 - t0) / max(x1 - x0, 1e-9) for t0, t1, x0, x1 in zip(ts, ts[1:], xs, xs[1:])]
     x = "((PTS-STARTPTS)*TB)"
-    y = (f"if(lte({x}\\,{h:.4f})\\,{x}\\,if(lte({x}\\,{h + sr:.4f})\\,"
-         f"{h:.4f}+(sqrt(1+{2 * k:.5f}*({x}-{h:.4f}))-1)/{k:.5f}\\,{h + r:.4f}+({x}-{h + sr:.4f})/{v:.4f}))")
-    need = h + sr + (out - h - r) * v
-    return f"settb=1/60000,setpts='({y})/TB'", need
+    y = f"{x}*{sl[0]:.6f}"
+    for k in range(1, len(sl)):
+        if abs(sl[k] - sl[k - 1]) > 1e-6:
+            y += f"+{sl[k] - sl[k - 1]:.6f}*max(0\\,{x}-{xs[k]:.5f})"
+    return f"settb=1/60000,setpts='({y})/TB'", xs[-1]
 
 
 def _render_clip(src: str, seg: dict, out: Path, tmp: Path, font: str, b: float = 0.0) -> None:
@@ -1530,24 +1652,26 @@ def _render_clip(src: str, seg: dict, out: Path, tmp: Path, font: str, b: float 
     if SHOW_FEED and not LANDSCAPE:
         for i, mk in enumerate(seg.get("kills") or []):
             feeds.append((_feed_png(src, mk, tmp, f"{out.stem}_{i}"), mk["feed"] - seg["o0"]))
-    pts, need = "setpts=PTS-STARTPTS", L
-    if seg.get("push"):  # Tempo-Schub nach dem Kill (plan_push); Spielton blendet dort aus, die Musik trägt
-        h, v = seg["push"]
-        pts, need = push_pts(h, v, L)
+    pts, need, v_ss, a_in = "setpts=PTS-STARTPTS", L, seg["ss"], "0:a"
+    ins = [x for png, _ in feeds for x in ("-i", str(png))]
+    afade = ""
+    tc = seg.get("tempo")
+    if tc:  # Tempo-Kurve (plan_tempo) nur im Bild; der Spielton läuft in echtem Tempo, am Kill-Schuss deckungsgleich
+        pts, need = tempo_pts(tc["knots"])
+        v_ss, a_in = tc["ss"], f"{len(feeds) + 1}:a"
+        ins += ["-ss", str(seg["ss"]), "-t", f"{L + 0.1:.3f}", "-i", src]
+        if tc["quiet"] < L:  # danach passt der Ton nicht mehr zum Bild, die Musik trägt
+            afade = f"afade=t=out:st={tc['quiet']:.3f}:d={tc['fade']},"
     fc = f"[0:v]scale={W}:{H},{pts}[s];{_vf('[s]', '1', 'c', b)};"
     last = "c"
     for i, (_png, at) in enumerate(feeds):
         fc += (f"[{last}][{i + 1}:v]overlay=(W-w)/2:{BOX_Y + 24}:enable='between(t,{max(at, 0):.3f},"
                f"{at + FEED_SHOW_S:.3f})'[f{i}];")
         last = f"f{i}"
-    afade = f"afade=t=out:st={seg['push'][0]:.3f}:d=0.12," if seg.get("push") else ""
-    fc += (f"[{last}]{tail}[v];[0:a]aresample=48000,asetpts=PTS-STARTPTS,{afade}volume={CLEAN_GAME_VOL},"
+    fc += (f"[{last}]{tail}[v];[{a_in}]aresample=48000,asetpts=PTS-STARTPTS,{afade}volume={CLEAN_GAME_VOL},"
            f"apad=whole_dur={L},atrim=0:{L}[a]")
-    ins = [x for png, _ in feeds for x in ("-i", str(png))]
-    _run(["ffmpeg", "-v", "error", "-y", "-ss", str(seg["ss"]), "-t", f"{need + 0.1:.3f}", "-i", src, *ins,
+    _run(["ffmpeg", "-v", "error", "-y", "-ss", str(v_ss), "-t", f"{need + 0.1:.3f}", "-i", src, *ins,
           "-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-t", str(L), *ENC, str(out)])
-
-
 CLEAN_GAME_VOL = 0.9  # Spielton im einfachen Schnitt: Schüsse sind das Wichtigste
 
 
@@ -3156,7 +3280,8 @@ def wall_fits(wb: float, b: float, sung: float | None) -> bool:
 # Ein Wand-Wort gehört zur Wand, nicht zur Textzeile: es bleibt so lange stehen (höchstens bis zum Schnitt), während der
 # Text darüber weiterläuft, solange beide sich nicht überdecken.
 WALL_STAY_S = 1.4
-WALL_SEEN = 0.6      # so viel des Worts muss im Spielbild liegen, sonst gilt es als verlassen
+WALL_SEEN = 0.9      # so viel des Worts muss im Spielbild liegen, sonst wird es ausgeblendet (vorher 0,6: abgeschnitten)
+WALL_WHOLE = 0.97    # solange es gesungen wird, muss es ganz zu sehen sein, sonst steht es groß in der Textspur
 WALL_ROW_MIN = 50    # kleinere Buchstaben (bei 1080) sind am Handy nicht zu lesen: dann groß in die Textspur
 WALL_ROW_PX = 90     # ab dieser Buchstabenhöhe (bei 1080) bringt mehr Größe nichts mehr
 WALL_STAY_PX = 40    # eine Sekunde mehr Standzeit wiegt so viel wie so viele Pixel Buchstabenhöhe
@@ -3189,10 +3314,10 @@ def _hit(p: tuple, q: tuple, gap: float = 12.0) -> bool:
 
 
 def wall_stays(w: dict, lyr: dict) -> bool:
-    """Bleibt die Wand im Bild, bis das nächste Wort kommt? Sonst verschwindet das Wort mit ihr, bevor man es lesen
+    """Bleibt das Wort ganz im Bild, bis das nächste kommt? Sonst verschwindet es mit seiner Wand, bevor man es lesen
     kann (dann lieber in die Textspur)."""
     end = min(w["b"], w["scene"])
-    seen = [share >= WALL_SEEN for t, _, share in _path_boxes(w, lyr) if t < end]
+    seen = [share >= WALL_WHOLE for t, _, share in _path_boxes(w, lyr) if t < end]
     return bool(seen) and sum(seen) >= 0.85 * len(seen)
 
 
@@ -3405,11 +3530,44 @@ def punch_times(marks: list[dict], t_drop: float | None) -> list[float]:
     return [k for k in ks if k >= t_drop - 0.05 and abs(k - t_drop) > 0.06]
 
 
-def loop_vf(start: float, t_drop: float | None) -> str:
+def color_table(path: Path, n: int = 33) -> Path:
+    """Farbtabelle (.cube) für den Text-Teil: die Welt fast grau, kräftige Farben (Waffen-Skins, Messer, Himmel,
+    Blut) bleiben. Gemessen (2026-12-22): im Vorbild A sind im Text-Teil 22 % der Bildpunkte kräftig farbig, in
+    unserem Clip mit gleichmäßig 30 % Sättigung nur 1 %. Beige bis orange (Wände, Boden, Ziegel: Farbton 9-58 Grad)
+    gilt als Welt, nur fast reines Orange/Gelb (ab 24 Grad: Mündungsfeuer, Lack) bleibt. Ziegel liegen bei 17-29 Grad
+    und wurden sonst fleckig orange."""
+    import numpy as np
+
+    def smooth(x, a, b):
+        t = np.clip((x - a) / (b - a), 0, 1)
+        return t * t * (3 - 2 * t)
+
+    v = np.linspace(0, 1, n)
+    b, g, r = (x.ravel() for x in np.meshgrid(v, v, v, indexing="ij"))
+    mx, c = np.maximum(np.maximum(r, g), b), np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+    s, cc = c / np.maximum(mx, 1e-4), np.maximum(c, 1e-6)
+    h = np.where(mx == r, ((g - b) / cc) % 6, np.where(mx == g, (b - r) / cc + 2, (r - g) / cc + 4)) * 60
+    warm = smooth(h, 2, 9) * (1 - smooth(h, 58, 75))
+    keep = ((1 - warm) * smooth(s, 0.32, 0.6) * smooth(c, 0.12, 0.3)
+            + warm * smooth(h, 24, 32) * smooth(s, 0.84, 0.97) * smooth(c, 0.5, 0.72))
+    k = DROP_SAT + (DROP_KEEP - DROP_SAT) * keep
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    rgb = np.clip(np.stack([y + (x - y) * k for x in (r, g, b)], axis=1), 0, 1)
+    path.write_text(f"LUT_3D_SIZE {n}\n" + "\n".join("%.5f %.5f %.5f" % tuple(x) for x in rgb) + "\n")
+    return path
+
+
+def text_grade(table: Path, on: str = "") -> str:
+    """Farbe des Text-Teils (Farbtabelle, etwas mehr Kontrast); ``on``: Zeitbedingung wie "lt(t,8)"."""
+    en = f":enable='{on}'" if on else ""
+    return f"lut3d=file='{table}'{en},eq=contrast=1.08{en},"
+
+
+def loop_vf(start: float, t_drop: float | None, table: Path | None = None) -> str:
     """Filter für das Schleifenbild (erstes Bild, wird am Ende eingeblendet). Es kommt ungefärbt aus dem ersten Stück;
     das Video beginnt aber im Text-Teil fast schwarz-weiß. Ohne dieselbe Farbe springt es bei jeder Wiederholung von
     bunt auf grau (gemessen am Nutzer-Clip 2026-12-14)."""
-    grade = f"hue=s={DROP_SAT},eq=contrast=1.08," if t_drop else ""
+    grade = text_grade(table) if t_drop and table else ""
     return f"{grade}format=rgba,fade=t=in:st={start:.3f}:d={LOOP_S}:alpha=1"
 
 
@@ -3799,7 +3957,7 @@ def split_walls(base: str, walls: list[dict], lyr: dict, flat: list[dict] | None
                                lyr.get("cuts") or [])[1]
         with Image.open(png) as im:
             w["path"] = wall_text.trace(base, w["a"], w["scene"], wall_text.word_aspect(im), lyr["box_y"], lyr["box"],
-                                        lyr["fps"], lyr["box_x"], avoid)
+                                        lyr["fps"], lyr["box_x"], avoid, full=min(w["b"], w["scene"]))
             rows = int(im.info.get("rows", 1))
         if w["path"] is None or not wall_stays(w, lyr):
             w["path"] = None
@@ -3923,7 +4081,8 @@ def apply_lyrics(base: str, lyr: dict, out: str, sh: float = 0.0, progress=None)
 
 
 STORY_DROP = True      # Aufbau wie die Vorbilder (3 Clips mit 100k+ Likes): Text-Teil, dann Drop, dann Kills ohne Text
-DROP_SAT = 0.3         # Sättigung im Text-Teil (Vorbilder: fast schwarz-weiß, Text farbig); ab dem Drop volle Farbe
+DROP_SAT = 0.2         # Sättigung der Welt im Text-Teil (color_table); ab dem Drop volle Farbe
+DROP_KEEP = 1.15       # Sättigung kräftiger Farben im Text-Teil (Skins, Messer, Himmel)
 DROP_FLASH_S = 0.07    # kurzer weißer Blitz am Drop
 
 
@@ -4243,7 +4402,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
 
         pl, drop_t, acc = plan_at(music_ss, bt)
         n_pre0 = (pl.get("story") or {}).get("n_pre", 0)
-        # Reicht das Material vor dem Drop nicht bis zum Drop der Musik, begann das Drop-Stück (Farbe, Tempo-Schub,
+        # Reicht das Material vor dem Drop nicht bis zum Drop der Musik, begann das Drop-Stück (Farbe, Tempo-Kurve,
         # Textwechsel) bis 2,5 s vor dem hörbaren Drop (Testbank: 6 Clips, Drop-Stück bei 5,1-5,5 s, Musik-Drop bei
         # 8 s). Dann die Musik später beginnen lassen, bis beide zusammenfallen: der Text-Teil wird kürzer, Bild und
         # Ton bleiben gemeinsam.
@@ -4282,7 +4441,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         release_whisper()
     if lyrics_shift and words:  # vom Nutzer eingestellt: alle Wörter früher (−) oder später (+)
         words = shift_words(words, lyrics_shift)
-    # Drop-Stelle im fertigen Video (vor dem Rendern: der Tempo-Schub gilt erst ab dem Drop)
+    # Drop-Stelle im fertigen Video (vor dem Rendern: die Tempo-Kurve gilt erst ab dem Drop)
     story_drop_seg = next((sg for sg in pl["segments"] if sg.get("drop")), None)
     if STORY_DROP and CLEAN_EDIT and story_drop_seg:  # Spannungskurve: stärkster Moment beginnt auf dem Drop
         t_drop = story_drop_seg["o0"]
@@ -4290,7 +4449,13 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         t_drop = drop_cut(drop_at - music_ss, pl["seconds"], pl["segments"])
     else:
         t_drop = story_drop(music, music_ss, pl["seconds"], pl["segments"]) if (STORY_DROP and CLEAN_EDIT) else None
-    pushed = plan_push(pl["segments"], t_drop, {x: duration(x) for x in srcs}) if (CLEAN_EDIT and style == "hart") else 0
+    pushed = 0
+    if CLEAN_EDIT and style == "hart":
+        try:  # Takt der Aufnahme: wie langsam die Zeitlupe sein darf
+            rfps = {x: real_fps(x) for x in srcs}
+        except Exception:  # noqa: BLE001 - ohne Messung vorsichtig: keine Zeitlupe
+            rfps = {x: 30.0 for x in srcs}
+        pushed = plan_tempo(pl["segments"], t_drop, {x: duration(x) for x in srcs}, shot_times, kills, rfps)
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         files = [tmp / f"b{i:03d}.mp4" for i in range(len(pl["segments"]))]
@@ -4334,15 +4499,16 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         wcuts = whip_cuts(pl["segments"], t_drop) if (WHIP and CLEAN_EDIT) else []
         if t_drop:  # Text-Teil fast schwarz-weiß und etwas mehr Kontrast, am Drop kurzer Blitz, danach volle Farbe
             d0 = f"{t_drop:.3f}"
-            grade = (f"hue=s={DROP_SAT}:enable='lt(t,{d0})',eq=contrast=1.08:enable='lt(t,{d0})',"
+            table = color_table(tmp / "farbe.cube")
+            grade = (f"{text_grade(table, f'lt(t,{d0})')}"
                      f"drawbox=x=0:y=0:w=iw:h=ih:color=white@0.55:t=fill:"
                      f"enable='between(t,{d0},{t_drop + DROP_FLASH_S:.3f})',")
         else:
-            grade = ""
+            grade, table = "", None
         punch = punch_vf(punch_times(marks, t_drop), t_drop) if (CLEAN_EDIT and style == "hart") else ""
         fc += f"[vc0]{transition_vf(tcuts)}{whip_vf(wcuts)}{grade}{punch}null[vc];"
         lp = max(total - LOOP_S, 0)
-        fc += (f"[LOOPIN]{loop_vf(lp, t_drop)}[lp];"
+        fc += (f"[LOOPIN]{loop_vf(lp, t_drop, table)}[lp];"
                f"[vc][lp]overlay=0:0:enable='gte(t,{lp:.3f})'[v0];")
         last, k = "v0", n + 1  # Eingang n ist die Musik, danach je Wort ein Bild
         wall_words: list[dict] = []

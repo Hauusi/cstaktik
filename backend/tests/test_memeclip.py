@@ -1,6 +1,7 @@
 """Meme-Clip: Kill-Zeitpunkte aus Rahmen-Zählung und Schnittplan (ohne ffmpeg)."""
 
 import math
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -544,7 +545,7 @@ def test_split_walls_groups_pick_best_with_wall(tmp_path, monkeypatch):
                     "-preset", "ultrafast", str(base)], check=True)
     walls_at = {1.5: LOW}  # nur das zweitbeste Wort der Gruppe 0 hat eine Wand
 
-    def trace(src, a, b, aspect, box_y, box, fps, box_x=0, avoid=None):
+    def trace(src, a, b, aspect, box_y, box, fps, box_x=0, avoid=None, full=None):
         q = walls_at.get(round(a, 1))
         return _wall_path([q] * int(round((b - a) * fps)), a) if q else None
 
@@ -584,6 +585,8 @@ def test_wall_that_leaves_the_picture_is_not_used():
     w = {"a": 5.0, "b": 6.0, "scene": 6.0, "path": _wall_path([LOW] * 4 + [_box_quad(-80, 170, 10, 215)] * 6, 5.0)}
     assert not memeclip.wall_stays(w, WALL_LYR)
     assert memeclip.wall_stays(dict(w, path=_wall_path([LOW] * 10, 5.0)), WALL_LYR)
+    # am Rand angeschnitten, solange es gesungen wird: ebenfalls Textspur (Nutzer-Clip: halbe Wörter am Bildrand)
+    assert not memeclip.wall_stays(dict(w, path=_wall_path([LOW] * 5 + [_box_quad(-15, 170, 75, 215)] * 5, 5.0)), WALL_LYR)
 
 
 def test_sign_with_several_words_uses_two_rows(tmp_path):
@@ -947,44 +950,92 @@ def test_punch_only_after_drop_and_filter_shape():
     assert memeclip.punch_vf([], None) == ""
 
 
-def test_push_keeps_length_and_respects_material():
+def _tempo_src(knots, t):
+    return memeclip.tempo_used(knots, 0.0, t)
+
+
+def test_tempo_curve_keeps_shot_and_length():
+    """Tempo-Kurve: schnell hinein, echtes Tempo am Schuss, Zeitlupe am Treffer, schnell hinaus; der Kill-Schuss
+    bleibt auf dem Beat und das Stück gleich lang."""
+    segs = [{"o0": 0.0, "out": 1.5, "ss": 3.0, "src": "a", "kills": [{"shot": 0.6}]}]
+    kills = [{"src": "a", "t": 3.7}]
+    assert memeclip.plan_tempo(segs, 0.0, {"a": 10.0}, {"a": [3.4, 3.5, 3.6]}, kills, {"a": 60.0}) == 1
+    tc = segs[0]["tempo"]
+    kn = tc["knots"]
+    assert kn[0] == (0.0, memeclip.TEMPO_IN_V) and kn[-1] == (1.5, memeclip.TEMPO_OUT_V)
+    assert min(v for _, v in kn) == memeclip.TEMPO_SLOW_V
+    # Kill-Schuss (3,6 s im Clip) genau bei 0,6 s; die Salve davor (ab 3,4 s) läuft in echtem Tempo wie der Ton
+    assert tc["ss"] + _tempo_src(kn, 0.6) == pytest.approx(3.6, abs=1e-3)
+    assert tc["ss"] + _tempo_src(kn, 0.4) == pytest.approx(3.4, abs=1e-3)
+    # setpts-Ausdruck auswerten: läuft nie rückwärts, trifft den Schuss und endet genau am Stückende
     import re
 
-    h, v, out = 0.5, 1.8, 1.4
-    expr, need = memeclip.push_pts(h, v, out)
-    r = memeclip.PUSH_RAMP
-    assert need == pytest.approx(h + r * (1 + v) / 2 + (out - h - r) * v)
-    # Ausdruck auswerten: Quellzeit -> Videozeit, stetig und genau `out` am Ende
+    expr, need = memeclip.tempo_pts(kn)
     body = re.search(r"setpts='\((.*)\)/TB'", expr).group(1).replace("\\,", ",")
+    T = lambda x: eval(body.replace("((PTS-STARTPTS)*TB)", f"({x})"), {"max": max})  # noqa: E731
+    assert T(need) == pytest.approx(1.5, abs=2e-3) and T(3.6 - tc["ss"]) == pytest.approx(0.6, abs=2e-3)
+    ts = [T(i * need / 300) for i in range(301)]
+    assert all(b > a for a, b in zip(ts, ts[1:]))
 
-    def T(x):
-        e = body.replace("((PTS-STARTPTS)*TB)", f"({x})")
-        e = re.sub(r"if\(", "_if(", e).replace("lte(", "_lte(")
-        return eval(e, {"_if": lambda c, a, b: a if c else b, "_lte": lambda a, b: a <= b, "sqrt": lambda v: math.sqrt(max(v, 0.0))})
 
-    assert T(0.3) == pytest.approx(0.3) and T(h) == pytest.approx(h)
-    assert T(need) == pytest.approx(out, abs=1e-3)
-    xs = [i * need / 200 for i in range(201)]
-    ts = [T(x) for x in xs]
-    assert all(b > a for a, b in zip(ts, ts[1:]))  # läuft nie rückwärts, kein Sprung
+def test_tempo_curve_shows_nothing_twice_and_no_dropped_kill():
     segs = [{"o0": 0.0, "out": 1.4, "ss": 2.0, "src": "a", "kills": [{"shot": 0.6}]},
-            {"o0": 1.4, "out": 1.2, "ss": 1.0, "src": "b", "kills": [{"shot": 2.3}]},  # Kill zu spät: kein Platz
-            {"o0": 2.6, "out": 1.5, "ss": 3.5, "src": "a", "kills": [{"shot": 3.0}]}]
-    assert memeclip.plan_push(segs, 0.0, {"a": 10.0, "b": 10.0}) == 2
-    h0, v0 = segs[0]["push"]
-    # erstes Stück darf nur bis zum Start des späteren Stücks aus demselben Clip lesen (3,5 s)
-    assert segs[0]["ss"] + memeclip.push_pts(h0, v0, segs[0]["out"])[1] <= 3.5 + 1e-3
-    assert "push" not in segs[1] and segs[2]["push"][1] == memeclip.PUSH_V
-    assert memeclip.plan_push(segs, 3.0, {"a": 10.0, "b": 10.0}) == 0  # vor dem Drop: kein Schub
+            {"o0": 1.4, "out": 1.2, "ss": 1.0, "src": "b", "kills": [{"shot": 2.3}]},  # Kill kurz vor dem Schnitt
+            {"o0": 2.6, "out": 1.5, "ss": 3.6, "src": "a", "kills": [{"shot": 3.2}]}]
+    kills = [{"src": "a", "t": 2.7}, {"src": "b", "t": 2.0}, {"src": "a", "t": 4.3}, {"src": "a", "t": 1.4}]
+    n = memeclip.plan_tempo(segs, 0.0, {"a": 10.0, "b": 10.0}, {}, kills, {"a": 60.0, "b": 60.0})
+    assert n == 3
+    rng = [(s["tempo"]["ss"], s["tempo"]["ss"] + _tempo_src(s["tempo"]["knots"], s["out"])) for s in segs]
+    assert rng[0][1] <= rng[2][0] + 1e-3  # gleicher Clip: keine Stelle doppelt
+    assert 2.0 > rng[0][0] >= 1.4 + memeclip.TEMPO_KILL_GAP - 1e-3  # der weggelassene Kill bei 1,4 s bleibt ungezeigt
+    assert min(v for _, v in segs[1]["tempo"]["knots"]) == 1.0  # Schnitt gleich nach dem Kill: keine Zeitlupe
+    for s in segs:
+        ks = s["kills"][0]["shot"] - s["o0"]
+        assert s["tempo"]["ss"] + _tempo_src(s["tempo"]["knots"], ks) == pytest.approx(s["ss"] + ks, abs=1e-3)
+    assert memeclip.plan_tempo(segs, 5.0, {"a": 10.0, "b": 10.0}, {}, kills, {}) == 0  # vor dem Drop: ruhig
+    assert all("tempo" not in s for s in segs)
+    # nach dem Kill weitergeschossen: der Spielton endet vor dem nächsten Schuss (in der Zeitlupe käme er zu früh)
+    memeclip.plan_tempo(segs[:1], 0.0, {"a": 10.0}, {"a": [2.6, 2.75]}, kills, {"a": 60.0})
+    assert segs[0]["tempo"]["quiet"] == pytest.approx(0.72)
+
+
+def test_tempo_seamless_neighbour_and_low_frame_rate():
+    # nahtlos weiterlaufender Nachbar: das Stück muss genau dort enden, wo er beginnt (sonst Sprung ohne Übergang)
+    segs = [{"o0": 0.0, "out": 1.6, "ss": 2.0, "src": "a", "kills": [{"shot": 0.5}]},
+            {"o0": 1.6, "out": 1.5, "ss": 3.6, "src": "a", "kills": [{"shot": 2.2}]}]
+    memeclip.plan_tempo(segs, None, {"a": 10.0}, {}, [], {"a": 60.0})
+    tc = segs[0]["tempo"]
+    assert tc["ss"] + _tempo_src(tc["knots"], 1.6) == pytest.approx(3.6, abs=2e-3)
+    # Aufnahme mit nur 30 echten Bildern je Sekunde: keine Zeitlupe (würde ruckeln), nur schnell hinein und hinaus
+    one = [{"o0": 0.0, "out": 1.5, "ss": 3.0, "src": "a", "kills": [{"shot": 0.6}]}]
+    memeclip.plan_tempo(one, None, {"a": 10.0}, {}, [], {"a": 30.0})
+    assert min(v for _, v in one[0]["tempo"]["knots"]) == 1.0
+    memeclip.plan_tempo(one, None, {"a": 10.0}, {}, [], {"a": 40.0})
+    assert min(v for _, v in one[0]["tempo"]["knots"]) == pytest.approx(0.75)
+
+
+def test_color_table_keeps_strong_colours_only(tmp_path):
+    p = memeclip.color_table(tmp_path / "t.cube", 33)
+    rows = [tuple(map(float, x.split())) for x in p.read_text().splitlines()[1:]]
+    assert len(rows) == 33 ** 3
+
+    def out(r, g, b):
+        i = [round(x * 32) for x in (r, g, b)]
+        c = rows[i[2] * 33 * 33 + i[1] * 33 + i[0]]
+        return max(c) - min(c)
+
+    assert out(0.75, 0.62, 0.45) < 0.1  # Wand (beige)
+    assert out(0.78, 0.4, 0.15) < 0.2  # Ziegel (Farbton 24)
+    assert out(0.25, 0.55, 0.9) > 0.5 and out(0.8, 0.05, 0.1) > 0.6 and out(0.1, 0.7, 0.6) > 0.5  # Himmel, Messer, Skin
 
 
 def test_loop_image_gets_text_part_grade():
     # Video beginnt im Text-Teil fast schwarz-weiß: das Schleifenbild am Ende braucht dieselbe Farbe, sonst springt
     # es bei jeder Wiederholung von bunt auf grau
-    vf = memeclip.loop_vf(23.7, 8.0)
-    assert vf.startswith(f"hue=s={memeclip.DROP_SAT},eq=contrast=1.08,")
+    vf = memeclip.loop_vf(23.7, 8.0, Path("t.cube"))
+    assert vf.startswith("lut3d=file='t.cube',eq=contrast=1.08,")
     assert "fade=t=in:st=23.700" in vf
-    assert not memeclip.loop_vf(23.7, None).startswith("hue")
+    assert not memeclip.loop_vf(23.7, None).startswith("lut3d")
 
 
 def _sch(*ws):
