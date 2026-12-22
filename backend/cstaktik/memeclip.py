@@ -2178,7 +2178,7 @@ def _mem_available_gb() -> float:
 
 def _whisper(WhisperModel):
     """Whisper-Modell laden, größtes zuerst (Nutzer-Song "Cannibal": "small" verhörte sich im Refrain). Klappt es nicht
-    (zu wenig Speicher, Download scheitert), das nächstkleinere. Einmal geladen bleibt es im Speicher."""
+    (zu wenig Speicher, Download scheitert), das nächstkleinere. Bleibt geladen, bis ``release_whisper`` kommt."""
     global WHISPER_USED
     if "m" in _WHISPER:
         return _WHISPER["m"]
@@ -2193,6 +2193,21 @@ def _whisper(WhisperModel):
         except Exception as e:  # noqa: BLE001 - nächstkleineres Modell versuchen
             last = e
     raise last
+
+
+def release_whisper() -> None:
+    """Modell nach der Erkennung freigeben (medium 2 GB): der Schnitt danach braucht den Speicher selbst, und beim
+    nächsten Clip wird wieder zuerst das große versucht. Vorher blieb nach einem einzigen knappen Moment bis zum
+    Neustart der App das kleine Modell."""
+    import ctypes
+    import gc
+
+    _WHISPER.clear()
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)  # freie Blöcke ans System zurück (nur Linux/glibc)
+    except (OSError, AttributeError):
+        pass
 
 
 VOICE_FR = 0.02       # Raster der Gesangs-Erkennung an der Gesangsspur (s)
@@ -4185,7 +4200,10 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         sg["bright"] = offs.get(sg.get("src") or srcs[0], 0.0)
     font = _font()
     shown = 0
-    words, source, sung, dbg = lyric_words(music, music_ss, pl["seconds"], words, song)
+    try:
+        words, source, sung, dbg = lyric_words(music, music_ss, pl["seconds"], words, song)
+    finally:
+        release_whisper()
     if lyrics_shift and words:  # vom Nutzer eingestellt: alle Wörter früher (−) oder später (+)
         words = shift_words(words, lyrics_shift)
     # Drop-Stelle im fertigen Video (vor dem Rendern: der Tempo-Schub gilt erst ab dem Drop)

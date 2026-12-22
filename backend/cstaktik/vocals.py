@@ -96,6 +96,11 @@ def _session():
             tmp.rename(MODEL_FILE)
         so = ort.SessionOptions()
         so.log_severity_level = 3
+        # Ohne eigenen Zwischenspeicher der Bibliothek: Spitze 1,4 statt 2,7 GB und danach 0,2 statt 2,6 GB belegt, bei
+        # gleicher Zeit und bitgenau gleichem Ergebnis. Vorher blieb für das große Whisper-Modell (braucht 3 GB frei)
+        # auf kleinen Servern nichts übrig, es lief immer das kleine.
+        so.enable_cpu_mem_arena = False
+        so.enable_mem_pattern = False
         _SESS["s"] = ort.InferenceSession(str(MODEL_FILE), so, providers=["CPUExecutionProvider"])
     except Exception as e:  # noqa: BLE001 - ohne Trennung hört die Erkennung wie bisher die ganze Musik
         NOTE = f"Trennmodell nicht verfügbar: {str(e)[:120]}"

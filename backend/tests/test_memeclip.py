@@ -612,6 +612,21 @@ def test_whisper_falls_back_to_smaller_model(monkeypatch):
     assert memeclip._whisper(Fake) is m  # bleibt geladen
 
 
+def test_whisper_tries_the_large_model_again_after_release(monkeypatch):
+    """Einmal knapper Speicher darf nicht bis zum Neustart das kleine Modell bedeuten."""
+    class Fake:
+        def __init__(self, name, device, compute_type):
+            self.name = name
+
+    free = [1.0]
+    monkeypatch.setattr(memeclip, "_WHISPER", {})
+    monkeypatch.setattr(memeclip, "_mem_available_gb", lambda: free[0])
+    assert memeclip._whisper(Fake).name == "small"
+    free[0] = 6.0
+    memeclip.release_whisper()
+    assert memeclip._whisper(Fake).name == "medium"
+
+
 def test_whisper_skips_medium_when_memory_low(monkeypatch):
     tried = []
 
