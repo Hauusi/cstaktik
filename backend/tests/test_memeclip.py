@@ -1015,7 +1015,7 @@ def test_tempo_seamless_neighbour_and_low_frame_rate():
 
 
 def test_color_table_keeps_strong_colours_only(tmp_path):
-    p = memeclip.color_table(tmp_path / "t.cube", 33)
+    p = memeclip.color_table(tmp_path / "t.cube")
     rows = [tuple(map(float, x.split())) for x in p.read_text().splitlines()[1:]]
     assert len(rows) == 33 ** 3
 
@@ -1027,6 +1027,31 @@ def test_color_table_keeps_strong_colours_only(tmp_path):
     assert out(0.75, 0.62, 0.45) < 0.1  # Wand (beige)
     assert out(0.78, 0.4, 0.15) < 0.2  # Ziegel (Farbton 24)
     assert out(0.25, 0.55, 0.9) > 0.5 and out(0.8, 0.05, 0.1) > 0.6 and out(0.1, 0.7, 0.6) > 0.5  # Himmel, Messer, Skin
+
+
+def test_color_that_fills_the_scene_is_world_not_accent(tmp_path, monkeypatch):
+    """Blaue Halle mit rotem Messer: das Blau füllt die Szene und wird grau, das seltene Rot bleibt."""
+    import subprocess
+
+    memeclip.set_layout("hoch")
+    v = tmp_path / "s.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x2060E0:s=1080x1920:r=10:d=0.5", "-vf",
+                    "drawbox=x=100:y=1200:w=250:h=250:color=0xD01020:t=fill", "-preset", "ultrafast", str(v)], check=True)
+    area = memeclip.hue_area(v)
+    assert max(area) > 0.8 and 0.02 < area[35] < 0.12
+    rows = [tuple(map(float, x.split())) for x in
+            memeclip.color_table(tmp_path / "t.cube", area).read_text().splitlines()[1:]]
+
+    def out(r, g, b):
+        i = [round(x * 32) for x in (r, g, b)]
+        c = rows[i[2] * 33 * 33 + i[1] * 33 + i[0]]
+        return max(c) - min(c)
+
+    assert out(0.125, 0.375, 0.875) < 0.2 and out(0.8, 0.06, 0.125) > 0.6
+    # je Szene eine Tabelle, genau bis zu ihrem Schnitt; ab dem Drop keine mehr
+    vf = memeclip.text_grade([(0.0, 2.0, Path("a.cube")), (2.0, 5.0, Path("b.cube"))])
+    assert "a.cube':enable='gte(t,-0.004)*lt(t,1.996)'" in vf and "b.cube':enable='gte(t,1.996)*lt(t,4.996)'" in vf
+    assert "eq=contrast=1.08:enable='lt(t,4.996)'" in vf and memeclip.text_grade([]) == ""
 
 
 def test_loop_image_gets_text_part_grade():

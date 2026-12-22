@@ -3530,44 +3530,82 @@ def punch_times(marks: list[dict], t_drop: float | None) -> list[float]:
     return [k for k in ks if k >= t_drop - 0.05 and abs(k - t_drop) > 0.06]
 
 
-def color_table(path: Path, n: int = 33) -> Path:
-    """Farbtabelle (.cube) für den Text-Teil: die Welt fast grau, kräftige Farben (Waffen-Skins, Messer, Himmel,
-    Blut) bleiben. Gemessen (2026-12-22): im Vorbild A sind im Text-Teil 22 % der Bildpunkte kräftig farbig, in
-    unserem Clip mit gleichmäßig 30 % Sättigung nur 1 %. Beige bis orange (Wände, Boden, Ziegel: Farbton 9-58 Grad)
-    gilt als Welt, nur fast reines Orange/Gelb (ab 24 Grad: Mündungsfeuer, Lack) bleibt. Ziegel liegen bei 17-29 Grad
-    und wurden sonst fleckig orange."""
+ACCENT_AREA = (0.12, 0.3)  # Farbton (mit Nachbarn ±25 Grad) auf so viel Fläche einer Szene: ab 12 % weniger, ab 30 % keine
+                          # Akzentfarbe mehr, sondern die Welt (blaue Nuke-Halle, orange Mirage-Wand)
+
+
+def _smooth(x, a: float, b: float):
     import numpy as np
 
-    def smooth(x, a, b):
-        t = np.clip((x - a) / (b - a), 0, 1)
-        return t * t * (3 - 2 * t)
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _hue(rgb):
+    """Farbton (Grad), Sättigung und Farbkontrast (max - min) je Farbe; ``rgb`` (n, 3) in 0..1."""
+    import numpy as np
+
+    r, g, b = rgb.T
+    mx, c = rgb.max(axis=1), rgb.max(axis=1) - rgb.min(axis=1)
+    cc = np.maximum(c, 1e-6)
+    h = np.where(mx == r, ((g - b) / cc) % 6, np.where(mx == g, (b - r) / cc + 2, (r - g) / cc + 4)) * 60
+    return h, c / np.maximum(mx, 1e-4), c
+
+
+def hue_area(path) -> list[float]:
+    """Wie viel Fläche einer Szene jeder Farbton (36 Stufen zu 10 Grad, je mit den Nachbarn bis 25 Grad) kräftig
+    einnimmt (Anteil der Bildpunkte im Spielbild)."""
+    import numpy as np
+
+    raw = _run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"crop={BOX}:{BOX}:{BOX_X}:{BOX_Y},"
+                "fps=5,scale=64:64:flags=area,format=rgb24", "-f", "rawvideo", "-"])
+    px = np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(np.float32) / 255
+    if not len(px):
+        return [0.0] * 36
+    h, s, c = _hue(px)
+    strong = (s > 0.32) & (c > 0.12)
+    n = np.histogram(h[strong], 36, (0, 360))[0] / len(px)
+    return [float(sum(n[(i + k) % 36] for k in (-2, -1, 0, 1, 2))) for i in range(36)]
+
+
+def color_table(path: Path, area: list[float] | None = None, n: int = 33) -> Path:
+    """Farbtabelle (.cube) für eine Szene im Text-Teil: die Welt fast grau, kräftige seltene Farben (Waffen-Skins,
+    Messer, Himmel, Blut) bleiben. Gemessen (2026-12-22): im Vorbild A sind im Text-Teil 22 % der Bildpunkte kräftig
+    farbig, in unserem Clip mit gleichmäßig 30 % Sättigung nur 1 %. Beige bis orange (Wände, Boden, Ziegel: Farbton
+    9-58 Grad) gilt als Welt, nur fast reines Orange/Gelb (ab 24 Grad: Mündungsfeuer, Lack) bleibt. ``area``
+    (`hue_area`): was in der Szene viel Fläche einnimmt, ist ebenfalls Welt."""
+    import numpy as np
 
     v = np.linspace(0, 1, n)
     b, g, r = (x.ravel() for x in np.meshgrid(v, v, v, indexing="ij"))
-    mx, c = np.maximum(np.maximum(r, g), b), np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
-    s, cc = c / np.maximum(mx, 1e-4), np.maximum(c, 1e-6)
-    h = np.where(mx == r, ((g - b) / cc) % 6, np.where(mx == g, (b - r) / cc + 2, (r - g) / cc + 4)) * 60
-    warm = smooth(h, 2, 9) * (1 - smooth(h, 58, 75))
-    keep = ((1 - warm) * smooth(s, 0.32, 0.6) * smooth(c, 0.12, 0.3)
-            + warm * smooth(h, 24, 32) * smooth(s, 0.84, 0.97) * smooth(c, 0.5, 0.72))
-    k = DROP_SAT + (DROP_KEEP - DROP_SAT) * keep
-    y = 0.299 * r + 0.587 * g + 0.114 * b
-    rgb = np.clip(np.stack([y + (x - y) * k for x in (r, g, b)], axis=1), 0, 1)
-    path.write_text(f"LUT_3D_SIZE {n}\n" + "\n".join("%.5f %.5f %.5f" % tuple(x) for x in rgb) + "\n")
+    rgb = np.stack([r, g, b], axis=1)
+    h, s, c = _hue(rgb)
+    warm = _smooth(h, 2, 9) * (1 - _smooth(h, 58, 75))
+    keep = ((1 - warm) * _smooth(s, 0.32, 0.6) * _smooth(c, 0.12, 0.3)
+            + warm * _smooth(h, 24, 32) * _smooth(s, 0.84, 0.97) * _smooth(c, 0.5, 0.72))
+    if area:
+        at = np.interp(h, np.arange(-1, 37) * 10 + 5, [area[-1], *area, area[0]])
+        keep = keep * (1 - _smooth(at, *ACCENT_AREA))
+    k = (DROP_SAT + (DROP_KEEP - DROP_SAT) * keep)[:, None]
+    y = (rgb @ np.array([0.299, 0.587, 0.114]))[:, None]
+    out = np.clip(y + (rgb - y) * k, 0, 1)
+    path.write_text(f"LUT_3D_SIZE {n}\n" + "\n".join("%.5f %.5f %.5f" % tuple(x) for x in out) + "\n")
     return path
 
 
-def text_grade(table: Path, on: str = "") -> str:
-    """Farbe des Text-Teils (Farbtabelle, etwas mehr Kontrast); ``on``: Zeitbedingung wie "lt(t,8)"."""
-    en = f":enable='{on}'" if on else ""
-    return f"lut3d=file='{table}'{en},eq=contrast=1.08{en},"
+def text_grade(tables: list[tuple[float, float, Path]]) -> str:
+    """Farbe des Text-Teils: je Szene (von, bis, Farbtabelle), dazu etwas mehr Kontrast über alle."""
+    if not tables:
+        return ""
+    vf = "".join(f"lut3d=file='{p}':enable='gte(t,{a - 0.004:.3f})*lt(t,{b - 0.004:.3f})'," for a, b, p in tables)
+    return vf + f"eq=contrast=1.08:enable='lt(t,{tables[-1][1] - 0.004:.3f})',"
 
 
 def loop_vf(start: float, t_drop: float | None, table: Path | None = None) -> str:
     """Filter für das Schleifenbild (erstes Bild, wird am Ende eingeblendet). Es kommt ungefärbt aus dem ersten Stück;
     das Video beginnt aber im Text-Teil fast schwarz-weiß. Ohne dieselbe Farbe springt es bei jeder Wiederholung von
     bunt auf grau (gemessen am Nutzer-Clip 2026-12-14)."""
-    grade = text_grade(table) if t_drop and table else ""
+    grade = f"lut3d=file='{table}',eq=contrast=1.08," if t_drop and table else ""
     return f"{grade}format=rgba,fade=t=in:st={start:.3f}:d={LOOP_S}:alpha=1"
 
 
@@ -4499,8 +4537,16 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
         wcuts = whip_cuts(pl["segments"], t_drop) if (WHIP and CLEAN_EDIT) else []
         if t_drop:  # Text-Teil fast schwarz-weiß und etwas mehr Kontrast, am Drop kurzer Blitz, danach volle Farbe
             d0 = f"{t_drop:.3f}"
-            table = color_table(tmp / "farbe.cube")
-            grade = (f"{text_grade(table, f'lt(t,{d0})')}"
+            pre = [(sg, f) for sg, f in zip(pl["segments"], files) if sg["o0"] < t_drop - 0.01]
+            tables = []
+            for i, (sg, f) in enumerate(pre):
+                try:
+                    area = hue_area(f)
+                except Exception:  # noqa: BLE001 - ohne Messung die allgemeine Tabelle
+                    area = None
+                tables.append((sg["o0"], min(sg["o0"] + sg["out"], t_drop), color_table(tmp / f"farbe{i}.cube", area)))
+            table = tables[0][2] if tables else None
+            grade = (f"{text_grade(tables)}"
                      f"drawbox=x=0:y=0:w=iw:h=ih:color=white@0.55:t=fill:"
                      f"enable='between(t,{d0},{t_drop + DROP_FLASH_S:.3f})',")
         else:
