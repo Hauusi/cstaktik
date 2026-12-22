@@ -446,6 +446,8 @@ def apply(src: str, out: str, words: list[dict], box_y: int, box: int, fps: int,
                     frame = Image.fromarray(arr).convert("RGBA")
                 k = min(1.0, (t - w["a"]) / 0.08)  # kurzes Einblenden
                 if st["mode"] == "flat":
+                    if t >= w.get("own", w["b"]):  # keine Wand: nur bis zum nächsten Wort (nicht über die Textspur)
+                        continue
                     im = imgs[i]
                     sc = min(0.7, w_out * 0.6 / im.width)
                     small = im.resize((int(im.width * sc), int(im.height * sc)), Image.BICUBIC)

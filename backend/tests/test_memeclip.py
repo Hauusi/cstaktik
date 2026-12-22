@@ -74,7 +74,7 @@ def test_onset_cut_and_word_merge():
     assert memeclip.onset_cut(None, 3.0, 6.0) == 6.0
     bt = [round(0.5 * i, 3) for i in range(20)]
     ws = memeclip.word_times(["1.00:I", "1.10:AM", "1.20:HERE", "2.0:NOW"], bt)
-    assert [w[2] for w in ws] == ["I AM", "HERE", "NOW"]  # zu kurz hintereinander: zusammen, höchstens zwei
+    assert [w[2] for w in ws] == ["I AM HERE", "NOW"]  # zu kurz hintereinander: zusammen, höchstens drei
 
 
 def test_wall_picks_held_words_before_pause():
@@ -85,8 +85,8 @@ def test_wall_picks_held_words_before_pause():
     wb = next(x for x in wl if x["txt"] == "BABY")
     assert wb["sung"] == 2.4 and wb["next"] == 2.86  # an der Wand bis zum nächsten Wort (das 40 ms früher kommt)  # steht bis zum nächsten Wort
     picks = memeclip.wall_picks(wl)
-    assert [x["txt"] for x in wl] == ["TALK TO", "ME", "BABY", "IM GOING", "SO FAST"]
-    assert "BABY" in [wl[j]["txt"] for j in picks] and not {0, 1} & picks  # gezogen + Pause ja, schnelle Wörter nein
+    assert [x["txt"] for x in wl] == ["TALK TO ME", "BABY", "IM GOING", "SO FAST"]
+    assert "BABY" in [wl[j]["txt"] for j in picks] and 0 not in picks  # gezogen + Pause ja, schnelle Wörter nein
     assert memeclip.wall_picks(memeclip.word_list(["EINS", "ZWEI"], bt)) == set()  # eingetippt: einfache Regel
     assert memeclip.word_times(["1.45:A"], bt) == [(1.45, 1.95, "A")]
 
@@ -525,8 +525,9 @@ def test_split_walls_groups_pick_best_with_wall(tmp_path, monkeypatch):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=108x192:r=10:d=6", str(base)],
                    check=True)
     lyr = {"out_w": 108, "out_h": 192, "box": 108, "box_y": 44, "box_x": 0, "y_mid": 60, "band": 36}
-    monkeypatch.setattr(wall_text, "place_on_wall", lambda g, rgb, asp, full=None: {"quad": 1}
+    monkeypatch.setattr(wall_text, "place_on_wall", lambda g, rgb, asp, full=None: {"quad": QUAD}
                         if WALLS.get(round(TIMES.pop(0), 1)) else None)
+    QUAD = [[2, 22], [12, 22], [12, 26], [2, 26]]  # kleine Auflösung: im Bild 132-148 px hoch, unter der Textzeile
     WALLS = {1.5: True}  # nur das zweitbeste Wort der Gruppe 0 hat eine Wand
     TIMES = []
     orig = subprocess.run
@@ -546,7 +547,19 @@ def test_split_walls_groups_pick_best_with_wall(tmp_path, monkeypatch):
     keep, moved = memeclip.split_walls(str(base), walls, lyr)
     assert [x["txt"] for x in keep] == ["TAKE"]  # Gruppe 0: bestes Wort mit Wand
     assert sorted(x["txt"] for x in moved) == ["BEDROOM", "DANCING", "LET", "STEP"]  # alle übrigen normal (jedes Wort)
-    assert keep[0]["b"] <= 4.0  # endet, wenn das nächste Wort kommt
+    assert keep[0]["own"] == 2.0 and keep[0]["b"] == 3.5  # Text läuft ab 2,0 s weiter, das Wort bleibt an der Wand
+
+
+def test_wall_word_stays_until_cut_or_until_text_covers_it():
+    """Wand-Wort und weiterlaufender Text gleichzeitig, aber nie übereinander und nie über den Schnitt."""
+    lyr = {"out_w": 1080, "band": 380, "y_mid": 744}
+    low = {"a": 5.0, "b": 5.4, "scene": 6.2, "quad": [[90, 860], [400, 860], [400, 960], [90, 960]]}
+    high = dict(low, quad=[[90, 700], [400, 700], [400, 800], [90, 800]])
+    nxt = [{"a": 5.4, "txt": "FRIEND"}, {"a": 5.8, "txt": "FRIEND"}]
+    assert memeclip.wall_stay(low, nxt, lyr) == 6.2  # unter der Textzeile: bis zum Schnitt
+    assert memeclip.wall_stay(high, nxt, lyr) == 5.4  # der Text läge darauf: bis zum nächsten Wort
+    assert memeclip.wall_stay(low, [{"a": 5.6, "quad": low["quad"], "txt": "X"}], lyr) == 5.4  # nächstes Wand-Wort
+    assert memeclip.wall_stay(dict(low, quad=None), nxt, lyr) == 5.0
 
 
 def test_whisper_falls_back_to_smaller_model(monkeypatch):
@@ -622,8 +635,10 @@ def test_emph_after_drop_one_strong_word_per_line():
           w("whenever", 12.0), w("you", 12.4), w("tell", 12.6), w("me", 12.8), w("I'm", 13.0), w("pretty", 13.2, True),
           w("oh", 15.0), w("oh", 15.3, True)]
     e = memeclip.emph_after_drop(ws, 8.0)
-    assert {ws[j]["txt"] for j in e} == {"cannibal", "whenever"} or {ws[j]["txt"] for j in e} == {"cannibal", "pretty"}
-    assert all(r == 0 and need == 1 for _, r, need in e.values())
+    best = {ws[j]["txt"] for j, (_, r, _) in e.items() if r == 0}
+    assert best == {"cannibal", "whenever"} or best == {"cannibal", "pretty"}
+    # Ersatz-Kandidaten (für die Wand) sind auch nie Füllwörter; gezeigt wird je Zeile eins betont
+    assert all(need == 1 for _, _, need in e.values()) and not {ws[j]["txt"] for j in e} & {"you", "me", "I'm", "oh"}
 
 
 def test_emph_after_drop_long_line_gets_a_word_per_section():
@@ -634,9 +649,9 @@ def test_emph_after_drop_long_line_gets_a_word_per_section():
     ws = [w("so", 7.76), w("want", 8.24, held=1.0), w("is", 9.72), w("a", 9.92), w("rhythm", 10.12), w("and", 11.04),
           w("a", 11.56), w("drum", 11.96, True, 0.9)]
     e = memeclip.emph_after_drop(ws, 7.667)
-    assert [ws[j]["txt"] for j in sorted(e)] == ["want", "drum"]
+    assert [ws[j]["txt"] for j in sorted(e) if e[j][1] == 0] == ["want", "drum"]
     sub = ws[4:]  # kurze Zeile (1,84 s): ein Wort
-    assert [sub[j]["txt"] for j in memeclip.emph_after_drop(sub, 7.667)] == ["drum"]
+    assert [sub[j]["txt"] for j, e in memeclip.emph_after_drop(sub, 7.667).items() if e[1] == 0] == ["drum"]
 
 
 def test_fillers_include_short_forms():
@@ -970,7 +985,7 @@ def test_text_part_big_words_at_every_tempo():
                 for x in wl]
         rest, subs = memeclip.sub_lines(flat, [], drop)
         sch = memeclip.lyric_schedule(rest, drop)
-        assert subs == [] and len(sch) >= n // 2, gap
+        assert subs == [] and len(sch) >= n // 3, gap  # höchstens drei Wörter je Einblendung
         assert sum(min(x["end"], drop) - x["a"] for x in sch) / (drop - flat[0]["a"]) > 0.9, gap
         assert min(x["end"] - x["a"] for x in sch) >= 0.24 - 1e-6, gap
 
@@ -1059,6 +1074,52 @@ def test_word_list_short_word_joins_held_word():
     # genug Zeit für das erste: gezogenes Wort bleibt allein
     wl = memeclip.word_list(["1.00-1.40:aa", "1.40-2.00:bbbbbb"], beats)
     assert [x["txt"] for x in wl] == ["aa", "bbbbbb"]
+
+
+def test_word_groups_follow_the_sentence():
+    """Nutzer-Clip 2026-12-22: Paare quer durch den Satz (Füllwort hing am Wort davor statt am nächsten). Platzhalter-
+    Wörter in schnellem Tempo: Artikel und Vornamenwörter stehen beim folgenden Wort, nie über das Zeilenende."""
+    beats = [0.5 * i for i in range(40)]
+    line = ["walk", "to", "the", "river¶", "and", "sing", "with", "my", "brother¶"]
+    ws = [f"{1 + 0.2 * k:.2f}-{1.15 + 0.2 * k:.2f}:{w}" for k, w in enumerate(line)]
+    txt = [x["txt"] for x in memeclip.word_list(ws, beats)]
+    assert not any(t.split()[-1] in ("the", "and", "my") for t in txt), txt
+    assert not any("river" in t and "and" in t.split() for t in txt)
+    # langsam gesungen: jedes Wort für sich
+    slow = [f"{1 + 0.6 * k:.2f}-{1.5 + 0.6 * k:.2f}:{w}" for k, w in enumerate(line)]
+    assert len(memeclip.word_list(slow, beats)) == len(line)
+
+
+def test_groups_use_two_rows_to_stay_large():
+    """Drei Wörter in einer Reihe wurden 88 px klein (Nutzer-Clip 2026-12-22), einzelne Wörter stehen in 220 px."""
+    from PIL import ImageFont
+
+    f = str(memeclip.LYRIC_FONT)
+    t, size = memeclip.fit_word("GIRL YOU CHECKED", f, 1080, 380)
+    assert t.count("\n") == 1 and size >= 150
+    assert memeclip.fit_word("FRIEND", f, 1080, 380) == ("FRIEND", 220)
+    fr = memeclip._word_frame(t, ImageFont.truetype(f, size), 1080, 380, (255, 255, 255), (0, 0, 0, 170), None, 0)
+    box = fr.getchannel("A").point(lambda v: 255 * (v > 200)).getbbox()  # beide Reihen ganz in der Spur, mittig
+    assert box[1] > 10 and box[3] < 370 and abs((box[1] + box[3]) / 2 - 190) < 6 and box[3] - box[1] > 200
+
+
+def test_two_filler_words_are_never_emphasised():
+    """Nutzer-Clip 2026-12-22: zwei Füllwörter in einer Einblendung galten zusammen als langes Inhaltswort."""
+    assert memeclip.filler("let you") and memeclip.filler("you why") and not memeclip.filler("let you dance")
+    assert memeclip.content_len("let you") == 0 and memeclip.content_len("with the river") == 5
+    ws = [{"txt": t, "a": a, "b": a + 0.4, "sung": a + 0.4, "next": a + 0.4, "eol": e}
+          for t, a, e in [("let you", 9.0, False), ("river", 9.4, False), ("you why", 9.8, True)]]
+    assert set(memeclip.emph_after_drop(ws, 8.0)) == {1}
+
+
+def test_every_word_after_drop_is_shown():
+    """Nutzer-Clip 2026-12-22: nach dem Drop bis 2,1 s ohne Text, obwohl gesungen wurde. Jetzt steht nach dem Drop zu
+    jeder gesungenen Stelle Text, betont ist je Abschnitt nur einer."""
+    words = [f"{k * 0.35:.2f}-{k * 0.35 + 0.3:.2f}:word{k}" + ("¶" if k % 6 == 5 else "") for k in range(60)]
+    wl, keep, _, _, emph = memeclip.text_select(words, [i * 0.42 for i in range(60)], 2.0, 8.0, 21.0)
+    assert keep == set(range(len(wl)))
+    assert max(b["a"] - a["a"] for a, b in zip(wl, wl[1:])) < 1.2
+    assert all(memeclip.content_len(wl[j]["txt"]) for j in emph)
 
 
 def test_word_hold_never_across_drop():

@@ -1795,10 +1795,61 @@ def _render_beat_seg(src: str, seg: dict, out: Path, tmp: Path, font: str) -> No
           "-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-t", str(seg["out"]), *ENC, str(out)])
 
 
+GROUP_MAX = 3        # höchstens so viele Wörter in einer Einblendung
+GROUP_CHARS = 15     # längere Einblendungen werden klein geschrieben (Spurbreite)
+GROUP_READ_S = 0.34  # so lange soll eine Einblendung mindestens stehen (darunter wächst der Preis)
+# Wörter, die zum nächsten gehören: danach nicht trennen ("... your | best friend" liest sich falsch); Verhältniswörter
+# und Bindewörter schwächer ("walk to | the river" geht)
+BINDS = {w: 0.7 for w in """a an the my your his her its our their i you we they he she it i'm you're we're they're he's
+she's it's i'll you'll we'll they'll i'd i've we've you've and or but so if when who what where how why der die das den
+dem ein eine einen einem mein meine dein deine sein ich du er sie wir ihr und oder""".split()}
+BINDS |= {w: 0.3 for w in """to of in on at by for from with don't can't won't ain't gonna wanna gotta let im am zu von mit
+für nicht kein""".split()}
+
+
+def word_groups(ws: list[dict]) -> list[tuple[int, int]]:
+    """Welche Wörter zusammen in einer Einblendung stehen: (von, bis) je Einblendung. Langsamer Gesang: jedes Wort
+    einzeln; schneller: Gruppen, die man lesen kann und die im Satz zusammengehören. Gesucht wird die Aufteilung mit
+    dem kleinsten Preis über alle Wörter. Preis hat: zu kurz stehen, viele oder lange Wörter, ein Wort zu früh zeigen,
+    nach einem Wort trennen, das zum nächsten gehört, Zeilenende mitten in der Einblendung.
+    Vorher wurden der Reihe nach je zwei Wörter verklebt (Nutzer-Clip 2026-12-22: Paare quer durch den Satz)."""
+    n = len(ws)
+
+    def key(k):
+        return _plain(ws[k]["txt"])
+
+    def price(i, j):  # Einblendung ws[i:j]
+        end = ws[j]["a"] if j < n else ws[i]["a"] + 1.0
+        d, m = end - ws[i]["a"], j - i
+        p = 12.0 * max(GROUP_READ_S - d, 0.0) + (10.0 if d < FLASH_S - 1e-6 else 0.0)
+        p += (0.0, 0.0, 0.15, 0.4)[m] if m <= GROUP_MAX else 5.0 * (m - GROUP_MAX)
+        p += 0.08 * max(sum(len(ws[k]["txt"]) + 1 for k in range(i, j)) - 1 - GROUP_CHARS, 0) * (m > 1)
+        for k in range(i + 1, j):
+            p += 1.5 * max(ws[k]["a"] - ws[i]["a"] - 0.25, 0.0)
+            if ws[k]["sung"] is not None and ws[k]["sung"] - ws[k]["a"] >= 0.35:  # gezogenes Wort lieber allein
+                p += 0.3
+        p += 3.0 * sum(bool(ws[k]["eol"]) for k in range(i, j - 1))
+        if j < n and not ws[j - 1]["eol"] and (m > 1 or d < 0.45):  # langsam gesungen darf jedes Wort allein stehen
+            p += BINDS.get(key(j - 1), 0.0)
+        return p
+
+    best, frm = [0.0] + [1e18] * n, [0] * (n + 1)
+    for j in range(1, n + 1):
+        for i in range(max(0, j - 6), j):
+            c = best[i] + price(i, j)
+            if c < best[j] - 1e-9:
+                best[j], frm[j] = c, i
+    out, j = [], n
+    while j:
+        out.append((frm[j], j))
+        j = frm[j]
+    return out[::-1]
+
+
 def word_list(words: list[str], beat_times: list[float], per_beat: int = 1) -> list[dict]:
     """Wörter mit Zeiten: {"a": Start, "b": Ende der Einblendung, "txt", "sung": Ende des gesungenen Worts oder None}.
     Formen: "WORT" (ein Wort je Schlag), "1.45:WORT" (feste Zeit), "1.45-2.10:WORT" (Start und Ende, aus der
-    Spracherkennung). Wörter unter MIN_WORD_S Abstand werden zu höchstens zwei Wörtern zusammengefasst."""
+    Spracherkennung). Zu schnelle Wörter stehen zusammen (``word_groups``). "held": längstes gesungenes Wort darin."""
     import re
 
     out, i = [], 0
@@ -1818,21 +1869,13 @@ def word_list(words: list[str], beat_times: list[float], per_beat: int = 1) -> l
         out.append({"a": beat_times[i], "sung": None, "txt": w, "eol": eol})
         i += per_beat
     out.sort(key=lambda x: x["a"])
-    merged: list[dict] = []
-    for x in out:
-        held = x["sung"] is not None and x["sung"] - x["a"] >= 0.35  # gezogenes Wort bekommt seine eigene Einblendung
-        # außer das Wort davor blitzte sonst nur auf (Testbank: 7 Einblendungen von 0,10-0,16 s, jedes Mal ein kurzes
-        # Wort direkt vor einem gezogenen, bei schnellem Rap und Pop): dann beide zusammen
-        gap = x["a"] - merged[-1]["a"] if merged else 1e9
-        short = gap < (HELD_JOIN_S - 1e-6 if held else MIN_WORD_S)
-        # sonst stünde die Einblendung davor unter FLASH_S: dann auch ein drittes Wort dazu (Testbank Song 13: zwei
-        # Wörter 0,12 s am Videostart, nicht lesbar)
-        if short and (" " not in merged[-1]["txt"] or gap < FLASH_S) and not merged[-1].get("eol"):
-            merged[-1]["txt"] += " " + x["txt"]
-            merged[-1]["sung"] = x["sung"] if x["sung"] is not None else merged[-1]["sung"]
-            merged[-1]["eol"] = x.get("eol", False)
-        else:
-            merged.append(dict(x))
+    merged = []
+    for lo, hi in word_groups(out):
+        ws = out[lo:hi]
+        held = [w["sung"] - w["a"] for w in ws if w["sung"] is not None]
+        merged.append({"a": ws[0]["a"], "txt": " ".join(w["txt"] for w in ws), "eol": ws[-1]["eol"],
+                       "sung": next((w["sung"] for w in reversed(ws) if w["sung"] is not None), None),
+                       "held": max(held, default=0.0)})
     beat = (beat_times[-1] - beat_times[0]) / max(len(beat_times) - 1, 1)
     for j, x in enumerate(merged):
         nxt = merged[j + 1]["a"] if j + 1 < len(merged) else x["a"] + beat
@@ -1883,17 +1926,38 @@ CLIPPED = {"'bout": "about", "'cause": "because", "'cuz": "because", "cuz": "bec
            "'til": "until", "til": "until"}
 
 
+def _plain(w: str) -> str:
+    return "".join(c for c in w.lower().replace("\u2019", "'") if c.isalnum() or c == "'")
+
+
 def filler(txt: str) -> bool:
-    """Füllwort (nie betonen, nach dem ersten Kill weglassen)? Auch Kurzformen ("'bout", "it's", "ya")."""
-    w = "".join(c for c in txt.lower().replace("\u2019", "'") if c.isalnum() or c == "'")
-    return CLIPPED.get(w, w) in STOPWORDS
+    """Nur Füllwörter (nie betonen, nach dem ersten Kill weglassen)? Auch Kurzformen ("'bout", "it's", "ya"). Mehrere
+    Wörter in einer Einblendung: jedes einzeln geprüft (Nutzer-Clip 2026-12-22: zwei Füllwörter zusammen galten als
+    ein langes Inhaltswort und standen groß und gelb nach dem Drop)."""
+    ws = [w for w in map(_plain, txt.split()) if w]
+    return all(CLIPPED.get(w, w) in STOPWORDS for w in ws)
+
+
+def content_len(txt: str) -> int:
+    """Buchstaben des längsten Inhaltsworts der Einblendung (0: nur Füllwörter)."""
+    return max((len(w.replace("'", "")) for w in map(_plain, txt.split()) if w and not filler(w)), default=0)
+
+
+def _held(x: dict) -> float:
+    """So lange wird das längste Wort der Einblendung gesungen."""
+    return x["held"] if "held" in x else max((x.get("sung") or x["a"]) - x["a"], 0.0)
+
+
+# Nach dem Drop jedes Wort statt nur eines je Abschnitt. Nutzer-Clip 2026-12-22: in 13 s nach dem Drop 8 Wörter, je
+# 1,1-1,9 s ohne Zusammenhang, während 4-6 andere gesungen wurden, dazwischen bis 2,1 s gar nichts; liest sich wie
+# "Text läuft nicht mit". Zurück zur früheren Nutzer-Wahl "nur betonte Wörter": False.
+AFTER_DROP_ALL = True
 
 
 def text_select(words: list[str], beats: list[float], first_kill: float | None, t_drop: float | None,
                 text_end: float) -> tuple[list[dict], set, set, dict, dict]:
     """Welche Wörter gezeigt werden: Rückgabe (Wortliste, gezeigt, Wand-Kandidaten, ganze Zeilen, betonte Wörter).
-    Mit Drop: jedes Wort bis zum Drop, danach je Zeilenabschnitt das stärkste (Nutzer-Wahl "nur betonte Wörter"),
-    über das ganze Video. Früher endete die Liste nach 40 Wörtern (Grenze aus der Zeit, als jedes Wort ein eigener
+    Mit Drop: jedes Wort über das ganze Video (``AFTER_DROP_ALL``), nach dem Drop je Abschnitt eins betont. Früher endete die Liste nach 40 Wörtern (Grenze aus der Zeit, als jedes Wort ein eigener
     ffmpeg-Eingang war; Nutzer-Clip 2026-12-16: Text endete bei 16,4 s von 33,9 s, gesungen wurde bis zum Ende).
     Ohne Drop: wie eine Story (Vorbild), bis zum ersten Kill jedes Wort, danach nur die Schlüsselwörter."""
     wl = word_list(words, beats)
@@ -1903,10 +1967,12 @@ def text_select(words: list[str], beats: list[float], first_kill: float | None, 
         line_words, emph = text_plan(wl, first_kill, t_drop)
         # jedes Wort wird gezeigt (Nutzer: nur "CANNIBAL" stand da, gesungen wurde die ganze Zeile); die
         # betonten Wörter kommen, wenn eine Wand da ist, als Schild an die Wand, sonst normal
-        keep = {j for j, x in enumerate(wl) if x["a"] < t_drop - 0.15}
-        # nach dem Drop: je Zeile nur das stärkste Wort (Nutzer-Wahl "nur betonte Wörter"), Wand oder normal
         after = emph_after_drop(wl, t_drop)
-        keep |= set(after)
+        if AFTER_DROP_ALL:  # auch nach dem Drop jedes Wort, das stärkste je Abschnitt gelb bzw. an der Wand
+            keep = {j for j, x in enumerate(wl) if x["txt"].strip()}
+        else:
+            keep = {j for j, x in enumerate(wl) if x["a"] < t_drop - 0.15} | {j for j, e in after.items() if not e[1]}
+            after = {j: e for j, e in after.items() if not e[1]}
         emph = {**emph, **after}
         picks = set(emph)
         emph_of = emph
@@ -1930,9 +1996,8 @@ def story_keep(ws: list[dict], first_kill: float | None) -> set[int]:
             keep.append(j)
             score[j] = 9.0
             continue
-        word = "".join(c for c in txt.lower() if c.isalnum() or c == "'")
-        held = max((x.get("sung") or x["a"]) - x["a"], 0.0)
-        content = not filler(word) and len(word.replace("'", "")) >= 4
+        word, held = _plain(txt), _held(x)
+        content = content_len(txt) >= 4
         if x.get("eol") or held >= 0.35 or content:
             sc = held + (0.5 if x.get("eol") else 0) + (0.3 if content else 0) + len(word) * 0.02
             if keep and x["a"] - ws[keep[-1]]["a"] < 0.3 and score[keep[-1]] < 9.0:
@@ -1950,11 +2015,17 @@ LINE_INTRO_WORDS = 7    # längere Zeilen nicht als ganze Zeile (zu klein zu les
 
 EMPH_SPAN_S = 2.5  # nach dem Drop: so lange höchstens gesungener Text je betontem Wort (so lange steht eins höchstens)
 EMPH_GAP_S = 1.0   # zwei betonte Wörter mindestens so weit auseinander (sonst ist das erste nicht lesbar)
+EMPH_TRY = 3       # so viele Kandidaten je betontem Platz: an die Wand kommt der beste, für den eine Wand im Bild ist
+
+
+def emph_score(x: dict) -> float:
+    """Wie wichtig eine Einblendung ist: lange gesungen, langes Inhaltswort, Zeilenende."""
+    return _held(x) + min(content_len(x["txt"]), 8) * 0.06 + (0.2 if x.get("eol") else 0.0)
 
 
 def emph_after_drop(ws: list[dict], t_drop: float) -> dict[int, tuple[int, int, int]]:
-    """Nach dem Drop je Songzeile nur das stärkste Wort (gezogen, Inhaltswort, Länge, Zeilenende; keine Füllwörter),
-    als Kandidat für ein Wand-Schild (Gruppe ab 1000, damit sie nicht mit text_plan kollidiert). Lange Zeilen werden
+    """Nach dem Drop je Songzeile das stärkste Wort (gezogen, Inhaltswort, Länge, Zeilenende; keine Füllwörter) und bis
+    zu zwei Ersatz-Kandidaten (Rang 1, 2), als Kandidat für ein Wand-Schild (Gruppe ab 1000, damit sie nicht mit text_plan kollidiert). Lange Zeilen werden
     in gleich lange Abschnitte bis EMPH_SPAN_S geteilt, je Abschnitt ein Wort (Nutzer-Clip 2026-12-15: Zeile mit 8
     Wörtern 4,2 s lang, gezeigt nur ihr letztes Wort, 7,75-11,96 s ohne Text bei durchgehendem Gesang)."""
     import math
@@ -1970,14 +2041,10 @@ def emph_after_drop(ws: list[dict], t_drop: float) -> dict[int, tuple[int, int, 
             return
 
         def score(j):
-            x = ws[j]
-            w = "".join(c for c in x["txt"].lower() if c.isalnum() or c == "'")
-            held = max((x.get("sung") or x["a"]) - x["a"], 0.0)
-            return held + min(len(w), 8) * 0.06 + (0.2 if x.get("eol") else 0.0)
+            return emph_score(ws[j])
 
         def content(j):
-            w = "".join(c for c in ws[j]["txt"].lower() if c.isalnum() or c == "'")
-            return not filler(w) and len(w) >= 3
+            return content_len(ws[j]["txt"]) >= 3
 
         t0, t1 = ws[line[0]]["a"], ws[line[-1]]["a"]
         parts = max(1, math.ceil((t1 - t0) / EMPH_SPAN_S - 1e-9))
@@ -1988,8 +2055,10 @@ def emph_after_drop(ws: list[dict], t_drop: float) -> dict[int, tuple[int, int, 
             if last is not None:
                 cands = [j for j in cands if ws[j]["a"] - ws[last]["a"] >= EMPH_GAP_S]
             if cands:
-                last = max(cands, key=score)
-                out[last] = (g, 0, 1)
+                cands.sort(key=score, reverse=True)
+                last = cands[0]
+                for r, j in enumerate(cands[:EMPH_TRY]):  # das beste mit Wand im Bild kommt an die Wand
+                    out[j] = (g, r, 1)
                 g += 1
         line.clear()
 
@@ -2038,15 +2107,10 @@ def text_plan(ws: list[dict], first_kill: float | None, t_drop: float) -> tuple[
             continue
 
         def score(j):
-            x = ws[j]
-            w = "".join(c for c in x["txt"].lower() if c.isalnum() or c == "'")
-            held = max((x.get("sung") or x["a"]) - x["a"], 0.0)
-            return (held + (0.3 if not filler(w) else -1.0) + min(len(w), 8) * 0.06
-                    + (0.2 if x.get("eol") else 0.0))
+            return emph_score(ws[j])
 
         def content(j):  # Füllwörter ("the", "to") nie betonen, auch nicht als Ersatz
-            w = "".join(c for c in ws[j]["txt"].lower() if c.isalnum() or c == "'")
-            return not filler(w) and len(w) >= 3
+            return content_len(ws[j]["txt"]) >= 3
 
         ranked = sorted((j for j in ln if content(j)), key=score, reverse=True)
         if not ranked:
@@ -2069,7 +2133,7 @@ def wall_picks(ws: list[dict], max_share: float = 0.5) -> set[int]:
         return set()
     scored = []
     for j, x in timed:
-        held = max(x["sung"] - x["a"], 0.0)
+        held = _held(x)
         pause = max(x["next"] - x["sung"], 0.0)
         if (held >= 0.28 or pause >= 0.2) and len(x["txt"].replace(" ", "")) >= 3:
             scored.append((held + pause, j))
@@ -2486,11 +2550,11 @@ def _echo_ghost(st: dict, width: int, height: int, dy: float, alpha: float):
     from PIL import Image, ImageDraw
 
     font, t = st["font"], st["t"]
-    l, tp, r, b = font.getbbox(t)
+    l, tp, r, b = _bbox(font, t)
     x = width / 2 - (l + r) / 2
     y = height / 2 - (tp + b) / 2 + dy
     im = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    ImageDraw.Draw(im).text((x, y), t, font=font, fill=(0, 0, 0, 0), stroke_width=max(font.size // 30, 3),
+    ImageDraw.Draw(im).text((x, y), t, font=font, align="center", spacing=font.size * ROW_GAP, fill=(0, 0, 0, 0), stroke_width=max(font.size // 30, 3),
                             stroke_fill=st["echo"] + (int(255 * alpha),))
     return im
 
@@ -2575,6 +2639,43 @@ def _line_frame(lay: dict, k: int, p: float, dark: bool, width: int, height: int
     return img
 
 
+ROW_GAP = 0.02  # Abstand der zwei Reihen (Anteil der Schriftgröße; Großbuchstaben haben keine Unterlängen)
+
+
+def _bbox(font, t: str) -> tuple:
+    """Rahmen des Texts, auch zweireihig ("\\n", mittig)."""
+    if "\n" not in t:
+        return font.getbbox(t)
+    from PIL import Image, ImageDraw
+
+    return ImageDraw.Draw(Image.new("L", (1, 1))).multiline_textbbox((0, 0), t, font=font, align="center",
+                                                                     spacing=font.size * ROW_GAP)
+
+
+def fit_word(t: str, font_file: str, width: int, height: int) -> tuple[str, int]:
+    """(Text, Schriftgröße) einer Einblendung: eine Reihe so groß wie möglich; mehrere Wörter in zwei Reihen, wenn sie
+    dadurch größer werden (drei Wörter in einer Reihe: 88-118 px, zweireihig 152 px; einzelne Wörter 220 px)."""
+    from PIL import ImageFont
+
+    def size(rows, top):
+        s = top
+        while s > 50 and max(ImageFont.truetype(font_file, s).getlength(x) for x in rows) > width * 0.9:
+            s -= 4
+        return s
+
+    one = size([t], min(LYRIC_MAX_PX, int(height * 0.58)))
+    ws = t.split()
+    two = []
+    for k in range(1, len(ws)):
+        rows = [" ".join(ws[:k]), " ".join(ws[k:])]
+        s = size(rows, int(height * 0.4))
+        a, b = (ImageFont.truetype(font_file, s).getlength(x) for x in rows)
+        two.append((s, -abs(a - b), "\n".join(rows)))  # gleich groß: die ausgewogenere Teilung
+    if two and max(two)[0] > one * 1.15:  # sonst lohnt die zweite Reihe nicht
+        return max(two)[2], max(two)[0]
+    return t, one
+
+
 def _word_frame(t: str, font, width: int, height: int, fill: tuple, glow: tuple, echo: tuple | None,
                 echo_px: float, split: bool = False, scale: float = 1.0, edge: tuple | None = None):
     """Ein Wort, mittig in der Spur: weicher Schein/Schatten, farbiges Echo (versetzte Kopie), Schrift. ``split``:
@@ -2582,26 +2683,27 @@ def _word_frame(t: str, font, width: int, height: int, fill: tuple, glow: tuple,
     from PIL import Image, ImageDraw, ImageFilter
 
     size = font.size
-    l, tp, r, b = font.getbbox(t)
+    rows = {"align": "center", "spacing": size * ROW_GAP}  # nur bei zwei Reihen von Bedeutung
+    l, tp, r, b = _bbox(font, t)
     pad = int(size * 0.35 + abs(echo_px) + 4)
     cw, ch = int(r - l + 2 * pad), int(b - tp + 2 * pad)
     x, y = pad - l, pad - tp
     im = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     sh = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).text((x, y + size * 0.04), t, font=font, fill=glow)
+    ImageDraw.Draw(sh).text((x, y + size * 0.04), t, font=font, fill=glow, **rows)
     im.alpha_composite(sh.filter(ImageFilter.GaussianBlur(max(size // 14, 3))))
     if edge:  # enger dunkler Rand unter dem Leuchten: helle Schrift bleibt auf hellem Grund lesbar
         e = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
         sw = max(size // 30, 2)
-        ImageDraw.Draw(e).text((x, y + size * 0.03), t, font=font, fill=edge, stroke_width=sw, stroke_fill=edge)
+        ImageDraw.Draw(e).text((x, y + size * 0.03), t, font=font, fill=edge, stroke_width=sw, stroke_fill=edge, **rows)
         im.alpha_composite(e.filter(ImageFilter.GaussianBlur(max(size // 28, 2))))
     d = ImageDraw.Draw(im)
     if split and echo_px:
-        d.text((x - echo_px, y), t, font=font, fill=ECHO_COLS[1] + (210,))
-        d.text((x + echo_px, y + echo_px * 0.25), t, font=font, fill=ECHO_COLS[0] + (210,))
+        d.text((x - echo_px, y), t, font=font, fill=ECHO_COLS[1] + (210,), **rows)
+        d.text((x + echo_px, y + echo_px * 0.25), t, font=font, fill=ECHO_COLS[0] + (210,), **rows)
     elif echo and echo_px:
-        d.text((x + echo_px, y + echo_px * 0.6), t, font=font, fill=echo + (235,))
-    d.text((x, y), t, font=font, fill=fill + (255,))
+        d.text((x + echo_px, y + echo_px * 0.6), t, font=font, fill=echo + (235,), **rows)
+    d.text((x, y), t, font=font, fill=fill + (255,), **rows)
     if abs(scale - 1.0) > 1e-3:
         im = im.resize((max(1, int(cw * scale)), max(1, int(ch * scale))), Image.LANCZOS)
     fr = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -2733,7 +2835,7 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
     font_file = str(LYRIC_FONT if LYRIC_FONT.exists() else FONT_FILE)
     sched = lyric_schedule(items, total)
     fxs = word_fx(sched, drop) if TEXT_FX else [None] * len(sched)
-    # gleiche Größe für alle Wörter; nur Wörter, die nicht in 90 % der Breite passen, werden kleiner
+    # gleiche Größe für alle Wörter; nur was nicht in 90 % der Breite passt, wird zweireihig oder kleiner
     texts = [printable(x["txt"], font_file) for x in sched]
     fonts: dict[int, "ImageFont.FreeTypeFont"] = {}
     words = []
@@ -2744,9 +2846,7 @@ def render_lyric_track(items: list[dict], total: float, path: Path, width: int, 
                 line_dark = x.get("dark", False)
             words.append((dict(x, dark=line_dark), _line_layout(x["line"], font_file, width, height), None, 0))
             continue
-        size = min(LYRIC_MAX_PX, int(height * 0.58))
-        while size > 50 and ImageFont.truetype(font_file, size).getlength(t) > width * 0.9:
-            size -= 6
+        t, size = fit_word(t, font_file, width, height)
         font = fonts.setdefault(size, ImageFont.truetype(font_file, size))
         # Farbe wie im Vorbild: auf hellem Hintergrund schwarz (heller Schein), auf dunklem weiß (Schatten);
         # betonte Wörter gelb mit Leuchten; dahinter ein farbiges Echo, Farbe je Wort im Wechsel
@@ -3036,6 +3136,41 @@ def wall_fits(wb: float, b: float, sung: float | None) -> bool:
     in 10 Songs, Song 15 "Diamonds" 1,9 s, Song 23 1,5 s)."""
     need = min(sung, b) if sung is not None else b
     return wb >= need - WALL_CUT_TOL
+
+
+# Ein Wand-Wort gehört zur Wand, nicht zur Textzeile: es bleibt so lange stehen (höchstens bis zum Schnitt), während der
+# Text darüber weiterläuft, wenn beide sich nicht überdecken. Gemessen an 8 Wand-Stellen der Testbank: das Wort
+# beginnt 304-587 px unter der Oberkante des Spielbilds (7 von 8 ab 407), die Textzeile endet bei etwa 405 (eine Reihe).
+WALL_STAY_S = 1.4
+
+
+def text_box(txt: str, lyr: dict) -> tuple[float, float, float, float]:
+    """Rahmen (x0, y0, x1, y1) einer Einblendung der Textspur im fertigen Bild."""
+    from PIL import ImageFont
+
+    font = str(LYRIC_FONT if LYRIC_FONT.exists() else lyr.get("font") or FONT_FILE)
+    t, size = fit_word(printable(txt, font), font, lyr["out_w"], lyr["band"])
+    l, tp, r_, b = _bbox(ImageFont.truetype(font, size), t)
+    return ((lyr["out_w"] - (r_ - l)) / 2, lyr["y_mid"] - (b - tp) / 2,
+            (lyr["out_w"] + (r_ - l)) / 2, lyr["y_mid"] + (b - tp) / 2)
+
+
+def wall_stay(w: dict, others: list[dict], lyr: dict, gap: float = 12.0) -> float:
+    """Bis wann ein Wand-Wort stehen bleibt: bis zum Schnitt bzw. ``WALL_STAY_S``, höchstens bis zum nächsten Wort,
+    das an der Wand steht oder das es in der Textspur überdecken würde. ``w["quad"]``: Ecken im fertigen Bild."""
+    if w.get("quad") is None:
+        return w["a"]
+    end = max(w["b"], w.get("scene") or 0.0)
+    xs, ys = [p[0] for p in w["quad"]], [p[1] for p in w["quad"]]
+    for x in sorted(others, key=lambda o: o["a"]):
+        if x["a"] <= w["a"] or x["a"] >= end:
+            continue
+        if x.get("quad") is None:
+            x0, y0, x1, y1 = text_box(x["txt"], lyr)
+            if x1 + gap < min(xs) or x0 - gap > max(xs) or y1 + gap < min(ys) or y0 - gap > max(ys):
+                continue
+        return max(min(w["b"], x["a"]), w["a"] + 0.15)
+    return end
 
 
 def one_scene(a: float, b: float, cuts: list[float]) -> tuple[float, float]:
@@ -3590,16 +3725,20 @@ def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], li
         png = Path(td) / "w.png"
         word_png(w["txt"], png, w.get("j", 0), font, wall=True)
         im = Image.open(png)
-        return wall_text.place_on_wall(wall_text._gray(game), game[::wall_text.SCALE, ::wall_text.SCALE],
-                                       wall_text.word_aspect(im), full=game) is not None
+        pl = wall_text.place_on_wall(wall_text._gray(game), game[::wall_text.SCALE, ::wall_text.SCALE],
+                                     wall_text.word_aspect(im), full=game)
+        if pl is not None:  # Lage im fertigen Bild merken (für wall_stay)
+            w["quad"] = [[float(x) * wall_text.SCALE + lyr["box_x"], float(y) * wall_text.SCALE + lyr["box_y"]]
+                         for x, y in pl["quad"]]
+        return pl is not None
 
-    def to_flat(w, arr):
+    def to_flat(w, arr, yellow=True):
         f = {k: w[k] for k in ("a", "b", "txt") if k in w}
         # gelb nur für betonte Wörter nach dem Drop (Testclip: vorher 9 von 15 Wörtern gelb, Vorbild: fast alle
         # schwarz/weiß, gelb sticht nur einzeln heraus)
         drop = lyr.get("drop")
         f.update(eol=w.get("eol", False), stop=w.get("stop", w["b"]), sung=w.get("sung"),
-                 emph="group" in w and drop is not None and w["a"] >= drop - 0.05)
+                 emph=yellow and "group" in w and drop is not None and w["a"] >= drop - 0.05)
         if w.get("flat_b"):
             f["b"] = w["flat_b"]
         if arr is not None:
@@ -3632,14 +3771,20 @@ def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], li
                     chosen.append(w)
             fill = [w for w in ws if w not in chosen]  # jedes Wort wird gezeigt: ohne Wand normal in der Textspur
             keep += chosen
-            moved += [to_flat(w, frames.get(id(w)) if id(w) in frames else frame(w)) for w in fill]
-    # nie zwei Wörter gleichzeitig: jedes endet, wenn das nächste gezeigte beginnt
+            # gelb nur, wenn aus der Gruppe keins an die Wand kam, und dann nur das stärkste
+            moved += [to_flat(w, frames.get(id(w)) if id(w) in frames else frame(w),
+                              not chosen and w["rank"] == 0) for w in fill]
+    # in der Textspur nie zwei Wörter gleichzeitig: jedes endet, wenn das nächste gezeigte beginnt; Wand-Wörter
+    # bleiben an ihrer Wand, solange sie den Text nicht überdecken
     shown = sorted(keep + moved, key=lambda x: x["a"])
+    stay = {id(w): wall_stay(w, [x for x in shown if x is not w], lyr) for w in keep}
     for x, y in zip(shown, shown[1:]):
         if x["b"] > y["a"]:
             x["b"] = max(y["a"], x["a"] + 0.15)
         if x.get("stop", 0) > y["a"]:
             x["stop"] = y["a"]
+    for w in keep:
+        w["own"], w["b"] = w["b"], max(w["b"], stay[id(w)])  # "own": Ende ohne das Stehenbleiben
     return keep, moved
 
 
@@ -3657,10 +3802,23 @@ def apply_lyrics(base: str, lyr: dict, out: str, sh: float = 0.0, progress=None)
     flat, subs = sub_lines(flat, walls, lyr.get("drop"))
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        step = out if not walls else str(tmp / "flat.mp4")
+        src, stats = base, None
+        if walls:  # zuerst die Wand (Verfolgung sieht nur das Spiel, nicht den Text), der Text liegt darüber
+            from cstaktik import wall_text
+
+            font = str(LYRIC_FONT) if LYRIC_FONT.exists() else lyr.get("font") or ""
+            for w in walls:
+                png = tmp / f"wall{w['j']:02d}.png"
+                word_png(w["txt"], png, w["j"], font, wall=True)
+                w["png"] = str(png)
+            src = str(tmp / "walls.mp4") if flat or subs else out
+            stats = wall_text.apply(base, src, walls, lyr["box_y"], lyr["box"], lyr["fps"], lyr["y_mid"],
+                                    size=(lyr["out_w"], lyr["out_h"]), box_x=lyr["box_x"],
+                                    enc=["-c:v", "libx264", "-preset", "medium", "-crf", "20" if src == out else "14",
+                                         "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
         if flat or subs:
             y0 = lyr["y_mid"] - lyr["band"] // 2
-            ins, fc, last = ["-i", base], "", "0:v"
+            ins, fc, last = ["-i", src], "", "0:v"
             if flat:
                 track = tmp / "lyrics.mov"
                 try:  # Waffe vor dem Text (Tiefenkarte); geht das nicht, liegt der Text wie bisher oben drauf
@@ -3680,24 +3838,12 @@ def apply_lyrics(base: str, lyr: dict, out: str, sh: float = 0.0, progress=None)
                 last = "v2"
             _run(["ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", fc + f"[{last}]null[v]", "-map", "[v]",
                   "-map", "0:a", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-                  "-r", str(lyr["fps"]), "-c:a", "copy", "-movflags", "+faststart", step])
-        else:
+                  "-r", str(lyr["fps"]), "-c:a", "copy", "-movflags", "+faststart", out])
+        elif not walls:
             import shutil
 
-            shutil.copyfile(base, step)
-        if not walls:
-            return None
-        from cstaktik import wall_text
-
-        font = str(LYRIC_FONT) if LYRIC_FONT.exists() else lyr.get("font") or ""
-        for w in walls:
-            png = tmp / f"wall{w['j']:02d}.png"
-            word_png(w["txt"], png, w["j"], font, wall=True)
-            w["png"] = str(png)
-        return wall_text.apply(step, out, walls, lyr["box_y"], lyr["box"], lyr["fps"], lyr["y_mid"],
-                               size=(lyr["out_w"], lyr["out_h"]), box_x=lyr["box_x"],
-                               enc=["-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-                                    "-movflags", "+faststart"])
+            shutil.copyfile(base, out)
+        return stats
 
 
 STORY_DROP = True      # Aufbau wie die Vorbilder (3 Clips mit 100k+ Likes): Text-Teil, dann Drop, dann Kills ohne Text
@@ -3783,6 +3929,104 @@ def _lyrics_debug(dbg: dict, words, sung) -> dict | None:
         return None
     return {"gezeigt": fmt([w for w in words if ":" in w]), "erkannt": fmt(sung),
             "lrclib": fmt(dbg.get("lrclib")), "eingefuegt": [w.rstrip(chr(182)) for w in dbg.get("typed", [])][:120]}
+
+
+def lyric_words(music: str, music_ss: float, seconds: float, words: list[str] | None = None,
+                song: str | None = None) -> tuple[list[str] | None, str | None, list[str] | None, dict]:
+    """Songtext mit Zeiten für den Ausschnitt ``music_ss`` bis ``music_ss + seconds`` der Musikdatei: LRCLIB oder
+    eingefügter Text, auf den Gesang gelegt, sonst der erkannte Gesang. Eigene Funktion, damit ``tools/wordbench.py``
+    genau diesen Weg ohne Videoschnitt messen kann. Rückgabe (Wörter "a-e:WORT", Quelle, erkannte Wörter, Diagnose);
+    die Begründung für die Anzeige steht in ``SUNG_NOTE``."""
+    source = "eingetragen" if words else None
+    sung = None
+    dbg: dict = {}  # Diagnose für die Anzeige: was LRCLIB sagt, was die Spracherkennung hört, was gezeigt wird
+    global SUNG_NOTE
+    lrc_note = None
+    if song and not words:  # Songname angegeben: Text mit Zeitstempeln von LRCLIB, Stelle im Song bestimmen
+        from cstaktik import lrclib
+
+        hit = lrclib.fetch(song, duration(music))
+        if not hit:
+            lrc_note = f"Für „{song}“ wurde bei LRCLIB kein Songtext mit Zeitstempeln gefunden (oder keine Verbindung)."
+        else:
+            tw = lrclib.timed_words(hit["lines"])
+            off, why = lrclib.locate(tw, None, duration(music), hit["duration"])
+            hint = " ".join(w for _, _, w in tw)[:600]
+            sung = None
+            if off is None:  # Ausschnitt: Stelle über ein paar erkannte Wörter finden
+                sung = sung_filled(music, music_ss, seconds, hint)
+                off, why = lrclib.locate(tw, sung, duration(music), hit["duration"], sung_at=music_ss)
+            name = f"{hit['track']} – {hit['artist']}"
+            if off is None:
+                lrc_note = f"Songtext für {name} gefunden, aber die Stelle im Song nicht: {why}."
+            else:
+                words = lrclib.clip_words(tw, off, music_ss, seconds)
+                if sung is None:  # ganzer Song: Gesang im Ausschnitt erkennen, um die Wortzeiten nachzuschärfen
+                    near = [w for a, _, w in tw if music_ss + off - 2 <= a <= music_ss + off + seconds + 2]
+                    sung = sung_filled(music, music_ss, seconds, " ".join(near)[:600])
+                # Stelle mit dem Gesang gegenprüfen, über den ganzen Songtext: die Datei kann eine andere Fassung sein
+                # (Nutzer-Clip 2026-12-15: Datei so lang wie der Song, Gesang 20 s später als bei LRCLIB; gezeigt
+                # wurde ein anderer Teil des Songs, die ersten 14 s blieben leer)
+                o2, s2, s0 = lrclib.vote_offset(tw, sung, music_ss, prior=off)
+                if o2 is not None and abs(o2 - off) > 1.5 and s2 >= 2 * s0 + 2:
+                    d = off - o2
+                    why = (f"Stelle über {s2} erkannte Wörter korrigiert (Gesang in der Datei {abs(d):.1f} s "
+                           f"{'später' if d > 0 else 'früher'} als bei LRCLIB)")
+                    off = o2
+                    words = lrclib.clip_words(tw, off, music_ss, seconds)
+                # Abschnittsweise auf den Gesang legen: passt auch, wenn die Datei anders geschnitten ist als die
+                # LRCLIB-Version (eine Verschiebung für alles ließ den Anfang weg, Nutzer-Video "Heartbeat")
+                dbg["lrclib"] = [f"{a - off - music_ss:.2f}:{w}" for a, _, w in tw
+                                 if -2 <= a - off - music_ss <= seconds + 2]
+                local, n_fit = lrclib.align_local(tw, off, music_ss, seconds, sung,
+                                                  voiced_at(music, music_ss, seconds))
+                if local:
+                    words = local
+                    why += f", Zeilen abschnittsweise über {n_fit} erkannte Wörter auf den Gesang gelegt"
+                elif words:  # zu wenig Anker: wie bisher eine Verschiebung + Nachschärfen in der Nähe
+                    words, n_fit = lrclib.refine(words, sung)
+                    if n_fit:
+                        why += f", Wortzeiten über {n_fit} erkannte Wörter angepasst"
+                source, lrc_note = ("lrclib", f"{name}, {why}") if words else (None, f"{name}: an dieser Stelle "
+                                                                                     "kein Gesang im Songtext.")
+    if song and not words:  # LRCLIB ohne Treffer oder ohne Text an der Stelle: der erkannte Gesang (falls installiert)
+        sung = sung if sung is not None else sung_words(music, music_ss, seconds)
+        if sung:
+            words, source = list(sung), "erkannt"
+            lrc_note = (lrc_note + " · " if lrc_note else "") + "Text aus der Spracherkennung"
+    if words and not any(":" in w for w in words):
+        # Text eingefügt: mit der Spracherkennung (falls installiert) auf den Gesang legen, Text bleibt der eigene
+        sung = sung_words(music, music_ss, seconds, " ".join(words))
+        dbg["typed"] = list(words)
+        if sung:
+            words, source = align_lyrics(words, sung, seconds), "ausgerichtet"
+    elif not words and not song:  # weder Text noch Song: aus dem Gesang erkennen (falls installiert)
+        words = sung_words(music, music_ss, seconds)
+        source = "erkannt" if words else None
+    if words and any(":" in w for w in words):
+        # Forced Alignment: den Text in der getrennten Gesangsspur wiederfinden (rät nicht, was gesungen wird, sondern
+        # sucht nur, wann; Nutzer-Song "Cannibal": Wörter bis 0,8 s daneben, danach auf 0,04 s)
+        try:
+            from cstaktik import forced, vocals
+
+            words, n_sure = forced.refine_words(words, vocals.vocals_16k(music, music_ss, seconds), sung)
+            if n_sure:
+                lrc_note = (lrc_note + ", " if lrc_note else "") + \
+                    f"{n_sure} von {len(words)} Wörtern im Gesang wiedergefunden"
+        except Exception:  # noqa: BLE001 - ohne Feinabstimmung bleibt die bisherige Zuordnung
+            pass
+    if source == "lrclib" and sung and words:
+        # Absicherung: wo klar gesungen wird, aber nichts steht, steht der erkannte Text (Nutzer: "Das Tool soll immer
+        # gute Ergebnisse bringen")
+        from cstaktik import lrclib
+
+        words, n_fill = lrclib.fill_gaps(words, sung, seconds)
+        if n_fill:
+            lrc_note = (lrc_note or "") + f", {n_fill} erkannte Wörter ergänzt, wo der Songtext nichts hatte"
+    if lrc_note:
+        # beides anzeigen: was LRCLIB/Forced Alignment gemacht hat und was die Erkennung lieferte (Whisper-Stufe)
+        SUNG_NOTE = lrc_note + (f" · Erkennung: {SUNG_NOTE}" if SUNG_NOTE and SUNG_NOTE not in lrc_note else "")
+    return words, source, sung, dbg
 
 
 def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float | None = None,
@@ -3879,99 +4123,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
     for sg in pl["segments"]:
         sg["bright"] = offs.get(sg.get("src") or srcs[0], 0.0)
     font = _font()
-    shown, source = 0, "eingetragen" if words else None
-    sung = None
-    dbg: dict = {}  # Diagnose für die Anzeige: was LRCLIB sagt, was die Spracherkennung hört, was gezeigt wird
-    global SUNG_NOTE
-    lrc_note = None
-    if song and not words:  # Songname angegeben: Text mit Zeitstempeln von LRCLIB, Stelle im Song bestimmen
-        from cstaktik import lrclib
-
-        hit = lrclib.fetch(song, duration(music))
-        if not hit:
-            lrc_note = f"Für „{song}“ wurde bei LRCLIB kein Songtext mit Zeitstempeln gefunden (oder keine Verbindung)."
-        else:
-            tw = lrclib.timed_words(hit["lines"])
-            off, why = lrclib.locate(tw, None, duration(music), hit["duration"])
-            hint = " ".join(w for _, _, w in tw)[:600]
-            sung = None
-            if off is None:  # Ausschnitt: Stelle über ein paar erkannte Wörter finden
-                sung = sung_filled(music, music_ss, pl["seconds"], hint)
-                off, why = lrclib.locate(tw, sung, duration(music), hit["duration"], sung_at=music_ss)
-            name = f"{hit['track']} – {hit['artist']}"
-            if off is None:
-                lrc_note = f"Songtext für {name} gefunden, aber die Stelle im Song nicht: {why}."
-            else:
-                words = lrclib.clip_words(tw, off, music_ss, pl["seconds"])
-                if sung is None:  # ganzer Song: Gesang im Ausschnitt erkennen, um die Wortzeiten nachzuschärfen
-                    near = [w for a, _, w in tw if music_ss + off - 2 <= a <= music_ss + off + pl["seconds"] + 2]
-                    sung = sung_filled(music, music_ss, pl["seconds"], " ".join(near)[:600])
-                # Stelle mit dem Gesang gegenprüfen, über den ganzen Songtext: die Datei kann eine andere Fassung sein
-                # (Nutzer-Clip 2026-12-15: Datei so lang wie der Song, Gesang 20 s später als bei LRCLIB; gezeigt
-                # wurde ein anderer Teil des Songs, die ersten 14 s blieben leer)
-                o2, s2, s0 = lrclib.vote_offset(tw, sung, music_ss, prior=off)
-                if o2 is not None and abs(o2 - off) > 1.5 and s2 >= 2 * s0 + 2:
-                    d = off - o2
-                    why = (f"Stelle über {s2} erkannte Wörter korrigiert (Gesang in der Datei {abs(d):.1f} s "
-                           f"{'später' if d > 0 else 'früher'} als bei LRCLIB)")
-                    off = o2
-                    words = lrclib.clip_words(tw, off, music_ss, pl["seconds"])
-                # Abschnittsweise auf den Gesang legen: passt auch, wenn die Datei anders geschnitten ist als die
-                # LRCLIB-Version (eine Verschiebung für alles ließ den Anfang weg, Nutzer-Video "Heartbeat")
-                dbg["lrclib"] = [f"{a - off - music_ss:.2f}:{w}" for a, _, w in tw
-                                 if -2 <= a - off - music_ss <= pl["seconds"] + 2]
-                local, n_fit = lrclib.align_local(tw, off, music_ss, pl["seconds"], sung,
-                                                  voiced_at(music, music_ss, pl["seconds"]))
-                if local:
-                    words = local
-                    why += f", Zeilen abschnittsweise über {n_fit} erkannte Wörter auf den Gesang gelegt"
-                elif words:  # zu wenig Anker: wie bisher eine Verschiebung + Nachschärfen in der Nähe
-                    words, n_fit = lrclib.refine(words, sung)
-                    if n_fit:
-                        why += f", Wortzeiten über {n_fit} erkannte Wörter angepasst"
-                source, lrc_note = ("lrclib", f"{name}, {why}") if words else (None, f"{name}: an dieser Stelle "
-                                                                                     "kein Gesang im Songtext.")
-    if song and not words:  # LRCLIB ohne Treffer oder ohne Text an der Stelle: der erkannte Gesang (falls installiert)
-        sung = sung if sung is not None else sung_words(music, music_ss, pl["seconds"])
-        if sung:
-            words, source = list(sung), "erkannt"
-            lrc_note = (lrc_note + " · " if lrc_note else "") + "Text aus der Spracherkennung"
-    if words and not any(":" in w for w in words):
-        # Text eingefügt: mit der Spracherkennung (falls installiert) auf den Gesang legen, Text bleibt der eigene
-        sung = sung_words(music, music_ss, pl["seconds"], " ".join(words))
-        dbg["typed"] = list(words)
-        if sung:
-            words, source = align_lyrics(words, sung, pl["seconds"]), "ausgerichtet"
-    elif not words and not song:  # weder Text noch Song: aus dem Gesang erkennen (falls installiert)
-        words = sung_words(music, music_ss, pl["seconds"])
-        source = "erkannt" if words else None
-    if words and any(":" in w for w in words):
-        # Forced Alignment: den Text in der getrennten Gesangsspur wiederfinden (rät nicht, was gesungen wird, sondern
-        # sucht nur, wann; Nutzer-Song "Cannibal": Wörter bis 0,8 s daneben, danach auf 0,04 s)
-        try:
-            from cstaktik import forced, vocals
-
-            words, n_sure = forced.refine_words(words, vocals.vocals_16k(music, music_ss, pl["seconds"]), sung)
-            if n_sure and lrc_note:
-                lrc_note += f", {n_sure} Wörter per Forced Alignment im Gesang gefunden"
-            elif n_sure:
-                lrc_note = f"{n_sure} Wörter per Forced Alignment im Gesang gefunden"
-            if forced.SETTLED:  # Schlussprüfung über den ganzen Clip hat Wörter verschoben
-                lrc_note = (lrc_note + ", " if lrc_note else "") + \
-                    f"{forced.SETTLED} Wörter über den ganzen Gesang nachgezogen"
-        except Exception:  # noqa: BLE001 - ohne Feinabstimmung bleibt die bisherige Zuordnung
-            pass
-    if source == "lrclib" and sung and words:
-        # Absicherung: wo klar gesungen wird, aber nichts steht, steht der erkannte Text (Nutzer: "Das Tool soll immer
-        # gute Ergebnisse bringen")
-        from cstaktik import lrclib
-
-        words, n_fill = lrclib.fill_gaps(words, sung, pl["seconds"])
-        if n_fill:
-            lrc_note = (lrc_note or "") + f", {n_fill} erkannte Wörter ergänzt, wo der Songtext nichts hatte"
-    if lrc_note:
-        # beides anzeigen: was LRCLIB/Forced Alignment gemacht hat und was die Erkennung lieferte (Whisper-Stufe)
-        SUNG_NOTE = lrc_note + (f" · Erkennung: {SUNG_NOTE}" if SUNG_NOTE and SUNG_NOTE not in lrc_note else "")
+    shown = 0
+    words, source, sung, dbg = lyric_words(music, music_ss, pl["seconds"], words, song)
     if lyrics_shift and words:  # vom Nutzer eingestellt: alle Wörter früher (−) oder später (+)
         words = shift_words(words, lyrics_shift)
     # Drop-Stelle im fertigen Video (vor dem Rendern: der Tempo-Schub gilt erst ab dem Drop)
@@ -4069,6 +4222,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                     ok = wall_on and wb - wa >= WALL_MIN_S and png_aspect(png) <= WALL_MAX_ASPECT and \
                         wall_fits(wb, b, wd.get("sung"))
                     wall_words.append({"a": wa if ok else a, "b": wb if ok else b, "png": str(png), "cuts": [],
+                                       "scene": one_scene(a, min(a + WALL_STAY_S, text_end), cuts)[1],
                                        "txt": txt, "j": j, "eol": wd.get("eol", False), "stop": wd["next"],
                                        "sung": wd.get("sung"), "group": g, "rank": r, "need": need,
                                        "eligible": ok, "flat_b": b})
@@ -4086,6 +4240,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 if wall_on and wb - wa >= WALL_MIN_S and wanted and png_aspect(png) <= WALL_MAX_ASPECT and \
                         wall_fits(wb, b, wd.get("sung")):
                     wall_words.append({"a": wa, "b": wb, "png": str(png), "cuts": [], "txt": txt, "j": j,
+                                       "scene": one_scene(a, min(a + WALL_STAY_S, text_end), cuts)[1],
                                        "eol": wd.get("eol", False), "stop": wd["next"], "sung": wd.get("sung")})
                     shown += 1
                     continue
