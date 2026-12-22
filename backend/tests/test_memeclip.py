@@ -1171,6 +1171,26 @@ def test_every_word_after_drop_is_shown():
     assert all(memeclip.content_len(wl[j]["txt"]) for j in emph)
 
 
+def test_pause_end_stops_at_a_word_outside_the_lyrics():
+    """Testbank Song 23: betontes Wort stand über einem Zwischenruf, der nicht im Songtext steht."""
+    wd, nxt = {"a": 2.63, "sung": 2.88, "next": 4.48, "txt": "WORT"}, {"txt": "NEUE ZEILE"}
+    inf, hold = float("inf"), 2.63 + memeclip.LINE_HOLD_S
+    assert abs(memeclip.pause_end(wd, nxt, ["2.68-3.30:wort", "3.30-4.32:ruf"]) - hold) < 1e-6
+    assert memeclip.pause_end(wd, nxt, ["2.68-3.30:wort", "4.10-4.32:ruf"]) == 4.1
+    assert memeclip.pause_end(wd, nxt, ["2.68-3.30:wort", "3.30-4.32:zeile"]) == inf  # gehört zum nächsten Wort
+    assert memeclip.pause_end(wd, nxt, ["2.68-3.30:wort", "4.32-4.72:ruf"]) == inf  # echte Pause bis kurz davor
+    assert memeclip.pause_end(wd, None, None) == inf
+
+
+def test_text_layer_plans_every_word_once(tmp_path):
+    words = [f"{0.5 * k + 0.5:.2f}-{0.5 * k + 0.9:.2f}:WORT{chr(65 + k)}{chr(182) if k in (3, 7) else ''}" for k in range(12)]
+    flat, walls = memeclip.text_layer(words, words, [0.5 * k for k in range(16)], [0.0, 3.0, 5.0], 3.2, 3.0, 7.0,
+                                      memeclip._font(), tmp_path)
+    got = sorted((x["a"], x["txt"]) for x in flat + walls)
+    assert " ".join(t for _, t in got).split() == [f"WORT{chr(65 + k)}" for k in range(12)]
+    assert walls and all(x["b"] <= x["a"] + 2.5 for x in walls)
+
+
 def test_word_hold_never_across_drop():
     # Gesang endet vor dem Drop, weitergesungen wird erst danach: Wort geht mit dem Drop
     assert memeclip.word_hold({"a": 4.5, "next": 5.6, "sung": 5.0}, 7.0, 5.3, 12.0) == 5.3

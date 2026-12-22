@@ -195,6 +195,9 @@ PLACE_SKIP = 20.0     # Kosten, ein Wort auszulassen (nicht gesungen oder nicht 
 PLACE_HEARD = 1.0     # Whisper hörte dasselbe Wort an anderer Stelle: dort nur diese Kosten ...
 PLACE_HEARD_S = 0.15  # ... so nah daran
 PLACE_HEARD_RANGE_S = 4.0  # ... und höchstens so weit von der bisherigen Zeit
+PLACE_PROOF = 2.0     # Gutschrift, wo Whisper genau dieses Wort hörte (ein Beleg wie der Klang, nicht nur eine Vermutung)
+PLACE_PROOF_S = 0.3   # so nah daran voll, danach in derselben Spanne auslaufend
+PLACE_EDGE0_S = 0.05  # Whisper legt das erste Wort oft auf 0,00, auch wenn es erst später gesungen wird
 PLACE_EDGE_S = 0.5    # am Rand (nur ein gefundener Nachbar) rücken andere Zeilen höchstens so weit mit
 
 
@@ -290,10 +293,16 @@ def place(words: list[str], logp: np.ndarray, vocab: Vocab, sung: list[str] | No
     for k, (i, _) in enumerate(enc):
         a0, nw = items[i][0], _norm(items[i][2])
         c = PLACE_PER_S * np.maximum(np.abs(at - a0) - PLACE_FREE_S, 0.0)
+        proof = np.zeros(len(at))
         for a, w in heard:
-            if len(nw) >= 3 and abs(a - a0) <= PLACE_HEARD_RANGE_S and _same(w, nw):
-                c = np.minimum(c, PLACE_HEARD + PLACE_PER_S * np.maximum(np.abs(at - a) - PLACE_HEARD_S, 0.0))
-        cost[k] = c
+            if a < PLACE_EDGE0_S:  # klebt am Anfang des Ausschnitts: keine gehörte Stelle
+                continue
+            near = abs(a - a0) <= PLACE_FREE_S  # kurze Wörter ("I", "to") kommen zu oft vor: nur an ihrer Stelle
+            if (len(nw) >= 3 and abs(a - a0) <= PLACE_HEARD_RANGE_S or near) and _same(w, nw):
+                if not near:
+                    c = np.minimum(c, PLACE_HEARD + PLACE_PER_S * np.maximum(np.abs(at - a) - PLACE_HEARD_S, 0.0))
+                proof = np.maximum(proof, np.clip(2.0 - np.abs(at - a) / PLACE_PROOF_S, 0.0, 1.0))
+        cost[k] = c - PLACE_PROOF * proof
     # sicher heißt: der Wortanfang ist deutlich (er bestimmt die gezeigte Zeit), nicht irgendein Wortteil (Nutzer-Clip
     # 2026-12-15: nur das "s" von "it's" passte auf einen gehaltenen Ton, 3,3 s zu früh)
     found = {}

@@ -198,3 +198,31 @@ def test_held_end_ignores_silence_before_the_onset():
     items = [[1.0, 1.1, "WORT"], [4.0, 4.3, "WORT"]]
     forced._held_ends(items, voice)
     assert abs(items[0][1] - 3.0) < 0.1
+
+
+def _weak_and_strong():
+    """Wörter leise an ihrer Stelle (1,2/1,6/2,0 s), deutlicher Anklang je 0,85 s davor."""
+    lp = np.full((100, 4), -14.0)
+    lp[:, 3] = 0.0
+    for k, t in enumerate((30, 40, 50)):
+        lp[t, k], lp[t, 3] = -1.5, -0.1
+        lp[t - 21, k], lp[t - 21, 3] = 0.0, -14.0
+    return lp
+
+
+def test_place_trusts_words_whisper_heard_right_there():
+    """Testbank Song 20: die Erkennung hörte fünf Wörter hintereinander an der richtigen Stelle, der Klang war dort
+    schwächer als ein Anklang davor. Gesucht wurde trotzdem davor, bis 1,3 s zu früh."""
+    words = ["1.20-1.50:you", "1.60-1.90:better", "2.00-2.30:run¶"]
+    out, _ = forced.place(words, _weak_and_strong(), _Voc(), words)
+    assert np.allclose(_t(out), [1.20, 1.60, 2.00], atol=0.05)
+    out, _ = forced.place(words, _weak_and_strong(), _Voc(), None)  # ohne Beleg zählt der Klang
+    assert _t(out)[0] < 0.6
+
+
+def test_place_ignores_a_heard_word_glued_to_the_start():
+    """Whisper legt das erste Wort oft auf 0,00: das ist kein Beleg, dass es dort gesungen wird."""
+    lp = _logp({20: 0, 40: 1, 50: 2})
+    words = ["0.00-0.80:you", "1.60-1.90:better", "2.00-2.30:run¶"]
+    out, _ = forced.place(words, lp, _Voc(), words)
+    assert abs(_t(out)[0] - 0.80) < 0.05

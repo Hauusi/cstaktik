@@ -4105,6 +4105,82 @@ def lyric_words(music: str, music_ss: float, seconds: float, words: list[str] | 
     return words, source, sung, dbg
 
 
+def pause_end(wd: dict, following: dict | None, sung: list[str] | None) -> float:
+    """Bis wann ein betontes Wort eine Pause füllen darf (es bleibt sonst bis zu 2,5 s stehen). Hörte die Erkennung in
+    der Pause ein anderes Wort (Zwischenruf, der nicht im Songtext steht), ist es keine Pause: dann nur so lange wie
+    jedes Zeilenende (``LINE_HOLD_S``). Testbank Song 23: Wort stand 1,5 s, davon 0,8 s über einem Zwischenruf."""
+    from cstaktik.forced import _norm, _same
+
+    a, nxt = wd["a"], wd["next"]
+    own = [_norm(w) for x in (wd, following) if x for w in x["txt"].split()]
+    for w in sung or []:
+        t, _, txt = w.partition(":")
+        h = float(t.split("-")[0])
+        if max((wd.get("sung") or a) - 0.1, a + 0.3) <= h < nxt - 0.3 and _norm(txt) and \
+                not any(_same(_norm(txt), o) for o in own):
+            return max(h, a + LINE_HOLD_S)
+    return float("inf")
+
+
+def text_layer(words: list[str], sung: list[str] | None, beat_times: list[float], cuts: list[float],
+               first_kill: float | None, t_drop: float | None, total: float, font: str | None, tmp: Path,
+               wall_on: bool = True) -> tuple[list[dict], list[dict]]:
+    """Text-Vorlage: welches Wort wann steht. Rückgabe (Wörter der Textspur, Wand-Kandidaten). Eigene Funktion, damit
+    die Testbank die Texte ohne Videoschnitt prüfen kann. ``sung``: was die Erkennung hörte."""
+    flat_items: list[dict] = []
+    wall_words: list[dict] = []
+    wl, keep, picks, line_words, emph_of = text_select(words, beat_times, first_kill, t_drop, total)
+    kept = sorted(keep)
+    next_kept = {j: (wl[kept[i + 1]]["a"] if i + 1 < len(kept) else total) for i, j in enumerate(kept)}
+    for j, wd in enumerate(wl):
+        a, b, txt = wd["a"], wd["b"], wd["txt"]
+        if a >= total or not txt.strip() or j not in keep:
+            continue
+        wd = dict(wd, next=word_hold(wd, next_kept[j], t_drop, total))
+        b = min(b, wd["next"])
+        other = pause_end(wd, wl[j + 1] if j + 1 < len(wl) else None, sung)
+        stop = min(wd["next"], other) if wd.get("eol") else wd["next"]  # mitten in der Zeile bleibt keine Lücke
+        # Wand-Wort: kein Kill im Zeitfenster, mind. 3 Buchstaben. Liegt ein Schnitt im Fenster, endet das Wort
+        # an der Wand beim Schnitt (die Wand ist danach weg), sofern bis dahin genug Zeit bleibt.
+        if j in picks:  # gezogenes Wort: bleibt durch die Pause an der Wand, bis das nächste Wort kommt
+            b = min(max(b, wd["next"]), a + 2.5, total, other)
+        # gesungener Text: die Wörter, bei denen sich der Sänger Zeit lässt; eingetippter Text: alle passenden.
+        if j in emph_of:  # betontes Wort (Kandidat): Wand oder Ersatz entscheidet split_walls am Bild
+            g, r, need = emph_of[j]
+            b = min(max(b, wd["next"]), a + 2.5, total, other)  # bis das nächste Wort kommt
+            png = tmp / f"wall{j:02d}.png"
+            word_png(txt, png, j, str(LYRIC_FONT) if LYRIC_FONT.exists() else font, wall=True)
+            wa, wb = one_scene(a, b, cuts)
+            ok = wall_on and wb - wa >= WALL_MIN_S and png_aspect(png) <= WALL_MAX_ASPECT and \
+                wall_fits(wb, b, wd.get("sung"))
+            wall_words.append({"a": wa if ok else a, "b": wb if ok else b, "png": str(png), "cuts": [],
+                               "txt": txt, "j": j, "eol": wd.get("eol", False), "stop": stop,
+                               "sung": wd.get("sung"), "group": g, "rank": r, "need": need,
+                               "eligible": ok, "flat_b": b})
+            continue
+        wanted = (j in picks) if (picks or line_words) else len(txt) >= 3
+        if j in line_words:  # ganze Zeile: nie an die Wand, Wort für Wort in der Textspur
+            wanted = False
+        png = tmp / f"wall{j:02d}.png"
+        if wall_on and b - a >= WALL_MIN_S and wanted:
+            word_png(txt, png, j, str(LYRIC_FONT) if LYRIC_FONT.exists() else font, wall=True)
+        # Wand-Wort bleibt in einer Szene: Liegt ein Schnitt im Zeitfenster, nur das längere Stück zeigen.
+        # Vorher suchte es nach dem Schnitt eine neue Wand: wirkte wie dasselbe Wort doppelt (Nutzer).
+        wa, wb = one_scene(a, b, cuts) if wanted else (a, b)
+        if wall_on and wb - wa >= WALL_MIN_S and wanted and png_aspect(png) <= WALL_MAX_ASPECT and \
+                wall_fits(wb, b, wd.get("sung")):
+            wall_words.append({"a": wa, "b": wb, "png": str(png), "cuts": [], "txt": txt, "j": j,
+                               "eol": wd.get("eol", False), "stop": stop, "sung": wd.get("sung")})
+            continue
+        # flache Wörter: eine ruhige Textspur (fester Platz, Buchstabe für Buchstabe, bleibt stehen)
+        item = {"a": a, "b": b, "txt": txt, "eol": wd.get("eol", False), "stop": stop,
+                "sung": wd.get("sung")}
+        if j in line_words:
+            item["line"], item["pos"] = line_words[j]
+        flat_items.append(item)
+    return flat_items, wall_words
+
+
 def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float | None = None,
               words: list[str] | None = None, progress=None, song: str | None = None, fmt: str = "hoch",
               lyrics_shift: float = 0.0, drop_at: float | None = None, length: str = "abschnitt",
@@ -4270,64 +4346,12 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                f"[vc][lp]overlay=0:0:enable='gte(t,{lp:.3f})'[v0];")
         last, k = "v0", n + 1  # Eingang n ist die Musik, danach je Wort ein Bild
         wall_words: list[dict] = []
-        wall_on = WALL_TEXT
         if font and words:
-            # während eines Kills gehört die Bildmitte dem Kill: dort kein Songtext
-            busy = [(x["o0"], x["o0"] + x["out"]) for x in (marks + [y for y in pl["segments"] if y["kind"] == "hold"])]
             cuts = [x["o0"] for x in pl["segments"]]
-            flat_items: list[dict] = []
             first_kill = min((mk["shot"] for mk in marks if mk.get("shot") is not None), default=None)
-            text_end = total
-            wl, keep, picks, line_words, emph_of = text_select(words, bt["beats"], first_kill, t_drop, text_end)
-            kept = sorted(keep)
-            next_kept = {j: (wl[kept[i + 1]]["a"] if i + 1 < len(kept) else text_end) for i, j in enumerate(kept)}
-            for j, wd in enumerate(wl):
-                a, b, txt = wd["a"], wd["b"], wd["txt"]
-                if a >= total or not txt.strip() or j not in keep:
-                    continue
-                wd = dict(wd, next=word_hold(wd, next_kept[j], t_drop, text_end))
-                b = min(b, wd["next"])
-                # Wand-Wort: kein Kill im Zeitfenster, mind. 3 Buchstaben. Liegt ein Schnitt im Fenster, endet das Wort
-                # an der Wand beim Schnitt (die Wand ist danach weg), sofern bis dahin genug Zeit bleibt.
-                if j in picks:  # gezogenes Wort: bleibt durch die Pause an der Wand, bis das nächste Wort kommt
-                    b = min(max(b, wd["next"]), a + 2.5, text_end)
-                # gesungener Text: die Wörter, bei denen sich der Sänger Zeit lässt; eingetippter Text: alle passenden.
-                if j in emph_of:  # betontes Wort (Kandidat): Wand oder Ersatz entscheidet split_walls am Bild
-                    g, r, need = emph_of[j]
-                    b = min(max(b, wd["next"]), a + 2.5, text_end)  # bis das nächste Wort kommt
-                    png = tmp / f"wall{j:02d}.png"
-                    word_png(txt, png, j, str(LYRIC_FONT) if LYRIC_FONT.exists() else font, wall=True)
-                    wa, wb = one_scene(a, b, cuts)
-                    ok = wall_on and wb - wa >= WALL_MIN_S and png_aspect(png) <= WALL_MAX_ASPECT and \
-                        wall_fits(wb, b, wd.get("sung"))
-                    wall_words.append({"a": wa if ok else a, "b": wb if ok else b, "png": str(png), "cuts": [],
-                                       "txt": txt, "j": j, "eol": wd.get("eol", False), "stop": wd["next"],
-                                       "sung": wd.get("sung"), "group": g, "rank": r, "need": need,
-                                       "eligible": ok, "flat_b": b})
-                    shown += 1
-                    continue
-                wanted = (j in picks) if (picks or line_words) else len(txt) >= 3
-                if j in line_words:  # ganze Zeile: nie an die Wand, Wort für Wort in der Textspur
-                    wanted = False
-                png = tmp / f"wall{j:02d}.png"
-                if wall_on and b - a >= WALL_MIN_S and wanted:
-                    word_png(txt, png, j, str(LYRIC_FONT) if LYRIC_FONT.exists() else font, wall=True)
-                # Wand-Wort bleibt in einer Szene: Liegt ein Schnitt im Zeitfenster, nur das längere Stück zeigen.
-                # Vorher suchte es nach dem Schnitt eine neue Wand: wirkte wie dasselbe Wort doppelt (Nutzer).
-                wa, wb = one_scene(a, b, cuts) if wanted else (a, b)
-                if wall_on and wb - wa >= WALL_MIN_S and wanted and png_aspect(png) <= WALL_MAX_ASPECT and \
-                        wall_fits(wb, b, wd.get("sung")):
-                    wall_words.append({"a": wa, "b": wb, "png": str(png), "cuts": [], "txt": txt, "j": j,
-                                       "eol": wd.get("eol", False), "stop": wd["next"], "sung": wd.get("sung")})
-                    shown += 1
-                    continue
-                # flache Wörter: eine ruhige Textspur (fester Platz, Buchstabe für Buchstabe, bleibt stehen)
-                item = {"a": a, "b": b, "txt": txt, "eol": wd.get("eol", False), "stop": wd["next"],
-                        "sung": wd.get("sung")}
-                if j in line_words:
-                    item["line"], item["pos"] = line_words[j]
-                flat_items.append(item)
-                shown += 1
+            flat_items, wall_words = text_layer(words, sung, bt["beats"], cuts, first_kill, t_drop, total, font, tmp,
+                                                WALL_TEXT)
+            shown = len(flat_items) + len(wall_words)
             if flat_items:
                 # nie in der Bildmitte (Fadenkreuz = Kill); Farbe je Wort nach Hintergrund
                 cy = lyric_pos(0, False)[0]
@@ -4360,7 +4384,7 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                    {k2: v for k2, v in w.items() if k2 != "png"} for w in wall_words],
                "total": total, "out_w": OUT_W, "out_h": OUT_H, "box": BOX, "box_y": BOX_Y, "box_x": BOX_X,
                "fps": OUT_FPS, "y_mid": lyric_pos(0, False)[0], "band": lyric_band(),
-               "font": font, "shift": 0.0, "drop": t_drop,
+               "font": font, "shift": 0.0, "drop": t_drop, "kill": first_kill if (font and words) else None,
                "cuts": [round(float(c), 3) for c in cuts] if (font and words) else []}
         save_lyrics(out, lyr)
         wall_stats = apply_lyrics(str(base_path(out)), lyr, out, 0.0)
