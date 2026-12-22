@@ -1798,8 +1798,8 @@ def _render_beat_seg(src: str, seg: dict, out: Path, tmp: Path, font: str) -> No
 GROUP_MAX = 3        # höchstens so viele Wörter in einer Einblendung
 GROUP_CHARS = 15     # längere Einblendungen werden klein geschrieben (Spurbreite)
 GROUP_READ_S = 0.34  # so lange soll eine Einblendung mindestens stehen (darunter wächst der Preis)
-# Wörter, die zum nächsten gehören: danach nicht trennen ("... your | best friend" liest sich falsch); Verhältniswörter
-# und Bindewörter schwächer ("walk to | the river" geht)
+# Wörter, die zum nächsten gehören: danach nicht trennen ("the | WORT" liest sich falsch); Verhältniswörter
+# und Bindewörter schwächer ("WORT to | the WORT" geht)
 BINDS = {w: 0.7 for w in """a an the my your his her its our their i you we they he she it i'm you're we're they're he's
 she's it's i'll you'll we'll they'll i'd i've we've you've and or but so if when who what where how why der die das den
 dem ein eine einen einem mein meine dein deine sein ich du er sie wir ihr und oder""".split()}
@@ -3160,7 +3160,7 @@ def wall_stay(w: dict, others: list[dict], lyr: dict, gap: float = 12.0) -> floa
     das an der Wand steht oder das es in der Textspur überdecken würde. ``w["quad"]``: Ecken im fertigen Bild."""
     if w.get("quad") is None:
         return w["a"]
-    end = max(w["b"], w.get("scene") or 0.0)
+    end = w.get("scene") or w["b"]
     xs, ys = [p[0] for p in w["quad"]], [p[1] for p in w["quad"]]
     for x in sorted(others, key=lambda o: o["a"]):
         if x["a"] <= w["a"] or x["a"] >= end:
@@ -3777,6 +3777,9 @@ def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], li
     # in der Textspur nie zwei Wörter gleichzeitig: jedes endet, wenn das nächste gezeigte beginnt; Wand-Wörter
     # bleiben an ihrer Wand, solange sie den Text nicht überdecken
     shown = sorted(keep + moved, key=lambda x: x["a"])
+    for w in keep:  # erst hier: beim Verschieben des Texts (relyric) ändert sich, in welcher Szene das Wort beginnt
+        w["scene"] = one_scene(w["a"], max(w["b"], min(w["a"] + WALL_STAY_S, lyr.get("total") or 0.0)),
+                               lyr.get("cuts") or [])[1]
     stay = {id(w): wall_stay(w, [x for x in shown if x is not w], lyr) for w in keep}
     for x, y in zip(shown, shown[1:]):
         if x["b"] > y["a"]:
@@ -3784,7 +3787,8 @@ def split_walls(base: str, walls: list[dict], lyr: dict) -> tuple[list[dict], li
         if x.get("stop", 0) > y["a"]:
             x["stop"] = y["a"]
     for w in keep:
-        w["own"], w["b"] = w["b"], max(w["b"], stay[id(w)])  # "own": Ende ohne das Stehenbleiben
+        own = max(min(w["b"], w["scene"]), w["a"] + 0.15)
+        w["own"], w["b"] = own, max(own, stay[id(w)])  # "own": Ende ohne das Stehenbleiben
     return keep, moved
 
 
@@ -4222,7 +4226,6 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                     ok = wall_on and wb - wa >= WALL_MIN_S and png_aspect(png) <= WALL_MAX_ASPECT and \
                         wall_fits(wb, b, wd.get("sung"))
                     wall_words.append({"a": wa if ok else a, "b": wb if ok else b, "png": str(png), "cuts": [],
-                                       "scene": one_scene(a, min(a + WALL_STAY_S, text_end), cuts)[1],
                                        "txt": txt, "j": j, "eol": wd.get("eol", False), "stop": wd["next"],
                                        "sung": wd.get("sung"), "group": g, "rank": r, "need": need,
                                        "eligible": ok, "flat_b": b})
@@ -4240,7 +4243,6 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                 if wall_on and wb - wa >= WALL_MIN_S and wanted and png_aspect(png) <= WALL_MAX_ASPECT and \
                         wall_fits(wb, b, wd.get("sung")):
                     wall_words.append({"a": wa, "b": wb, "png": str(png), "cuts": [], "txt": txt, "j": j,
-                                       "scene": one_scene(a, min(a + WALL_STAY_S, text_end), cuts)[1],
                                        "eol": wd.get("eol", False), "stop": wd["next"], "sung": wd.get("sung")})
                     shown += 1
                     continue
@@ -4283,7 +4285,8 @@ def make_beat(src, music: str, out: str, music_ss: float = 0.0, music_d: float |
                    {k2: v for k2, v in w.items() if k2 != "png"} for w in wall_words],
                "total": total, "out_w": OUT_W, "out_h": OUT_H, "box": BOX, "box_y": BOX_Y, "box_x": BOX_X,
                "fps": OUT_FPS, "y_mid": lyric_pos(0, False)[0], "band": lyric_band(),
-               "font": font, "shift": 0.0, "drop": t_drop}
+               "font": font, "shift": 0.0, "drop": t_drop,
+               "cuts": [round(float(c), 3) for c in cuts] if (font and words) else []}
         save_lyrics(out, lyr)
         wall_stats = apply_lyrics(str(base_path(out)), lyr, out, 0.0)
         if progress:

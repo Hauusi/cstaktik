@@ -524,7 +524,8 @@ def test_split_walls_groups_pick_best_with_wall(tmp_path, monkeypatch):
     base = tmp_path / "b.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=108x192:r=10:d=6", str(base)],
                    check=True)
-    lyr = {"out_w": 108, "out_h": 192, "box": 108, "box_y": 44, "box_x": 0, "y_mid": 60, "band": 36}
+    lyr = {"out_w": 108, "out_h": 192, "box": 108, "box_y": 44, "box_x": 0, "y_mid": 60, "band": 36, "total": 6.0,
+           "cuts": [2.8]}
     monkeypatch.setattr(wall_text, "place_on_wall", lambda g, rgb, asp, full=None: {"quad": QUAD}
                         if WALLS.get(round(TIMES.pop(0), 1)) else None)
     QUAD = [[2, 22], [12, 22], [12, 26], [2, 26]]  # kleine Auflösung: im Bild 132-148 px hoch, unter der Textzeile
@@ -547,7 +548,7 @@ def test_split_walls_groups_pick_best_with_wall(tmp_path, monkeypatch):
     keep, moved = memeclip.split_walls(str(base), walls, lyr)
     assert [x["txt"] for x in keep] == ["TAKE"]  # Gruppe 0: bestes Wort mit Wand
     assert sorted(x["txt"] for x in moved) == ["BEDROOM", "DANCING", "LET", "STEP"]  # alle übrigen normal (jedes Wort)
-    assert keep[0]["own"] == 2.0 and keep[0]["b"] == 3.5  # Text läuft ab 2,0 s weiter, das Wort bleibt an der Wand
+    assert keep[0]["own"] == 2.0 and keep[0]["b"] == 2.8  # Text läuft weiter, das Wort steht bis zum Schnitt
 
 
 def test_wall_word_stays_until_cut_or_until_text_covers_it():
@@ -1095,7 +1096,7 @@ def test_groups_use_two_rows_to_stay_large():
     from PIL import ImageFont
 
     f = str(memeclip.LYRIC_FONT)
-    t, size = memeclip.fit_word("GIRL YOU CHECKED", f, 1080, 380)
+    t, size = memeclip.fit_word("WORT DAS LANGWORT", f, 1080, 380)
     assert t.count("\n") == 1 and size >= 150
     assert memeclip.fit_word("FRIEND", f, 1080, 380) == ("FRIEND", 220)
     fr = memeclip._word_frame(t, ImageFont.truetype(f, size), 1080, 380, (255, 255, 255), (0, 0, 0, 170), None, 0)

@@ -148,6 +148,7 @@ def refine_words(words: list[str], vocals16k: np.ndarray | None, sung: list[str]
 
 
 HELD_GAP_S = 1.0       # ab so viel Abstand zum nächsten Wort: Ende des Worts aus der Lautstärke der Gesangsspur
+HELD_ON_S = 0.5        # so spät nach dem gesetzten Anfang darf die Stimme einsetzen
 VOICE_DB = -15.0       # leiser als so viel unter dem lauten Gesang (95. Perzentil) gilt als Pause
 VOICE_GAP_S = 0.12     # so lange muss es leise sein
 
@@ -349,8 +350,11 @@ def _held_ends(items: list[list], voice: np.ndarray | None) -> None:
         nxt = items[i + 1][0] if i + 1 < len(items) else len(voice) * FRAME
         if nxt - it[0] <= HELD_GAP_S:
             continue
-        end = nxt - 0.05
-        for k in range(int(it[0] / FRAME) + 2, min(int(nxt / FRAME), len(voice))):
+        end, k0 = nxt - 0.05, int(it[0] / FRAME)
+        # die Stille vor dem Einsatz zählt nicht als Ende (Testbank Song 08: Wort 0,1 s zu früh gesetzt, dadurch
+        # stand ein 1,8 s gehaltener Ton nur 0,1 s)
+        on = next((k for k in range(k0, min(k0 + int(HELD_ON_S / FRAME), len(voice))) if not quiet[k]), k0)
+        for k in range(max(on + 1, k0 + 2), min(int(nxt / FRAME), len(voice))):
             if quiet[k:k + need].all():
                 end = k * FRAME
                 break

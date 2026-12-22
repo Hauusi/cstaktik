@@ -189,3 +189,12 @@ def test_place_judges_a_word_by_its_start():
     lp[:, 2] = -9.0  # Anfang von "its" überall schwach
     out, _ = forced.place(["0.40-0.60:one", "1.20-1.50:two", "8.00-8.20:its", "9.20-9.40:you¶"], lp, _Voc4())
     assert out[2].startswith("8.00-")
+
+
+def test_held_end_ignores_silence_before_the_onset():
+    """Wort etwas zu früh gesetzt: die Stille bis zum Einsatz ist nicht das Wortende."""
+    voice = np.full(200, -80.0)
+    voice[int(1.2 / forced.FRAME):int(3.0 / forced.FRAME)] = 0.0
+    items = [[1.0, 1.1, "WORT"], [4.0, 4.3, "WORT"]]
+    forced._held_ends(items, voice)
+    assert abs(items[0][1] - 3.0) < 0.1
