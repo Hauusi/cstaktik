@@ -276,10 +276,9 @@ eigene Shell), stattdessen neuen Port nehmen. Der Scratchpad überlebt eine neue
 
 ## 10. Offen
 
-- Songtext-Zeiten und Textanzeige (2026-12-22): Nutzer-Clip 063635 mit seinem Ton nachgestellt (der Server-Fehler selbst ist nur dem Muster nach gleich, die Musikdatei des Nutzers liegt nicht vor). Urteil des Nutzers am nächsten echten Clip abwarten, vor allem: jedes Wort nach dem Drop statt nur betonter (Schalter `AFTER_DROP_ALL`).
+- Songtext-Zeiten und Textanzeige (2026-12-22): Nutzer-Clip 063635 mit seinem Ton nachgestellt (der Server-Fehler selbst ist nur dem Muster nach gleich, die Musikdatei des Nutzers liegt nicht vor). Urteil des Nutzers am nächsten echten Clip abwarten.
 - Wand-Wörter Verfolgung (2026-12-16, schnelle Schwenks): am Nutzer-Clip 183020 nur nachgespielt (Rohclip ohne Wort liegt nicht vor), gemessen an künstlichen Wörtern in der Testbank. Urteil des Nutzers am nächsten echten Clip abwarten. Über 200 px je Bild (unscharfer Flick) hält weiterhin nichts (Wort bleibt nach 0,2 s stehen). Grenzfall gesehen: `place_on_wall` setzt in Song 03/18 ein sehr kleines Wort in die Ecke direkt unter den Killfeed; dort ist die neue Verfolgung bei schneller Drehung schlechter (0,73 -> 0,48), eigene Baustelle (Platzierung).
 - Songtext-Stelle (`vote_offset`, 2026-12-15): nächster Nutzer-Clip mit demselben Song zeigt Text ab 0,1 s (vorher erst ab 14 s); ob die Stellen-Prüfung oder `fill_gaps` gegriffen hat, steht in der Diagnose des Clips (nicht gesehen).
-- Gesang-Sync (`forced.settle`, 2026-12-15): am Nutzer-Clip mit nachgebauter Eingabe und Test-Render geprüft, nicht mit der echten Server-Eingabe (Whisper/LRCLIB hier gesperrt). Urteil des Nutzers am nächsten echten Clip abwarten.
 - Song-Erkennung: AcoustID-Abfrage nur gegen das dokumentierte Antwortformat getestet (api.acoustid.org in der Cloud-Sitzung gesperrt); ob der Server-ffmpeg den Muxer `chromaprint` hat, ist ungeprüft (Hinweis erscheint im Auftrag).
 - Clips Stil "Hart" (2026-12-14): nur mit Testclips aus Spielszenen alter Edits geprüft (künstlicher Killfeed und Spielton, freie Testmusik), nicht mit echten Rohclips. Urteil des Nutzers am ersten echten Edit abwarten (Stärke Treffer-Puls, Tempo-Schub 1,8x, Lautstärke Whoosh/Riser).
 - Kills aus Demo (`demo_kills.py`): Skript auf Windows noch nicht ausgeführt (nur aus dem CSDM-Quellcode abgeleitet). Offen: Installationsordner von CSDM beim Nutzer, ob der Killfeed im CSDM-Video die eigenen Kills rot umrandet (davon hängt die Kill-Erkennung beim Hochladen ab), Dateigröße des Videos (Grenze 400 MB je Clip). Nur gute Kills (Time-to-Kill, Vorschlag b) über `--rounds` noch nicht gebaut.
@@ -303,6 +302,7 @@ eigene Shell), stattdessen neuen Port nehmen. Der Scratchpad überlebt eine neue
 
 ## 11. Entscheidungen
 
+- Clipper, Text nach dem Drop: jedes Wort, das stärkste je Abschnitt gelb oder an der Wand (`AFTER_DROP_ALL = True`). Nutzer 2026-12-22 hat die Wahl überlassen ("So wie du es als besser empfindest"); ersetzt seine frühere Wahl "nur betonte Wörter" vom 2026-11-20.
 - Der Coach in der App läuft ohne KI (keine Kosten je Match). KI nur für Fragen und auf Wunsch für die Nachbesprechung.
 
 - Kein Kachel-Zerlegen des Coach-Gesprächs: Coach-Karte oben, Kacheln nur als Übersicht.
